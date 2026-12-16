@@ -88,10 +88,12 @@ internal sealed class ModList : ListBox
         BackColor = Theme.Surface;
         ForeColor = Theme.Text;
         Font = Theme.Body;
-        ItemHeight = Math.Min(255, Theme.Scale(this, 60));
+        ItemHeight = RowHeight();
         // this list's own repaints (hover, drop line, switches) skip the background clear: every row paints all of itself
         SetStyle(ControlStyles.Opaque, true);
     }
+
+    private int RowHeight() => Math.Min(255, Theme.Scale(this, Theme.Compact ? 34 : 60));
 
     public ModRow? SelectedRow => SelectedItem as ModRow;
 
@@ -168,7 +170,7 @@ internal sealed class ModList : ListBox
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
-        ItemHeight = Math.Min(255, Theme.Scale(this, 60));
+        ItemHeight = RowHeight();
     }
 
     protected override void OnResize(EventArgs e)
@@ -178,21 +180,28 @@ internal sealed class ModList : ListBox
     }
 
     // row geometry
-    private int Inset => Theme.Scale(this, 6);
-    private Rectangle Card(Rectangle item) => new(item.X + Inset, item.Y + Theme.Scale(this, 2), item.Width - Inset * 2, item.Height - Theme.Scale(this, 4));
-    private int GripWidth => AllowReorder ? Theme.Scale(this, 20) : 0;
+    private int Inset => Theme.Scale(this, Theme.Compact ? 4 : 6);
+    private Rectangle Card(Rectangle item) => Theme.Compact
+        ? new(item.X + Inset, item.Y + Theme.Scale(this, 1), item.Width - Inset * 2, item.Height - Theme.Scale(this, 2))
+        : new(item.X + Inset, item.Y + Theme.Scale(this, 2), item.Width - Inset * 2, item.Height - Theme.Scale(this, 4));
+    private int GripWidth => AllowReorder ? Theme.Scale(this, Theme.Compact ? 16 : 20) : 0;
 
-    private RectangleF SwitchBounds(Rectangle card) =>
-        new(card.X + Theme.Scale(this, 8) + GripWidth, card.Y + (card.Height - Theme.Scale(this, 20)) / 2f, Theme.Scale(this, 38), Theme.Scale(this, 20));
+    private RectangleF SwitchBounds(Rectangle card)
+    {
+        int w = Theme.Scale(this, Theme.Compact ? 32 : 38);
+        int h = Theme.Scale(this, Theme.Compact ? 16 : 20);
+        return new(card.X + Theme.Scale(this, Theme.Compact ? 6 : 8) + GripWidth, card.Y + (card.Height - h) / 2f, w, h);
+    }
 
     private Rectangle ActionBounds(Rectangle card, ModRow row, Graphics? g = null)
     {
         if (row.Action == null)
             return Rectangle.Empty;
-        int width = (g != null ? TextRenderer.MeasureText(g, row.Action, Theme.Body, Size.Empty, TextFormatFlags.NoPadding) : TextRenderer.MeasureText(row.Action, Theme.Body, Size.Empty, TextFormatFlags.NoPadding)).Width
-                    + Theme.Scale(this, 40);
-        int height = Theme.Scale(this, 28);
-        return new Rectangle(card.Right - Theme.Scale(this, 10) - width, card.Y + (card.Height - height) / 2, width, height);
+        Font font = Theme.Compact ? Theme.Small : Theme.Body;
+        int width = (g != null ? TextRenderer.MeasureText(g, row.Action, font, Size.Empty, TextFormatFlags.NoPadding) : TextRenderer.MeasureText(row.Action, font, Size.Empty, TextFormatFlags.NoPadding)).Width
+                    + Theme.Scale(this, Theme.Compact ? 32 : 40);
+        int height = Theme.Scale(this, Theme.Compact ? 22 : 28);
+        return new Rectangle(card.Right - Theme.Scale(this, Theme.Compact ? 6 : 10) - width, card.Y + (card.Height - height) / 2, width, height);
     }
 
     // straight onto the list's graphics: text drawn into an off-screen bitmap lost its ClearType smoothing and looked rough
@@ -211,7 +220,7 @@ internal sealed class ModList : ListBox
 
         Rectangle card = Card(bounds);
         bool selected = (state & DrawItemState.Selected) != 0;
-        float radius = Theme.Scale(this, 6);
+        float radius = Theme.Scale(this, Theme.Compact ? 4 : 6);
         if (selected)
             Theme.FillRounded(g, Theme.Selected, card, radius);
         else if (index == hover)
@@ -224,62 +233,100 @@ internal sealed class ModList : ListBox
         }
 
         var line = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
-        int x = card.X + Theme.Scale(this, 8);
+        int x = card.X + Theme.Scale(this, Theme.Compact ? 6 : 8);
         if (AllowReorder)
         {
             Color grip = index == hover || selected ? Theme.Muted : Theme.Border;
-            TextRenderer.DrawText(g, Theme.IconGrip, Theme.IconsSmall, new Rectangle(x - Theme.Scale(this, 4), card.Y, GripWidth, card.Height), grip,
+            TextRenderer.DrawText(g, Theme.IconGrip, Theme.IconsSmall, new Rectangle(x - Theme.Scale(this, Theme.Compact ? 3 : 4), card.Y, GripWidth, card.Height), grip,
                 line | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
         }
         if (row.Enabled is bool on)
         {
             RectangleF sw = SwitchBounds(card);
             ToggleSwitch.DrawSwitch(g, this, sw, on, !locked);
-            x = (int)sw.Right + Theme.Scale(this, 14);
+            x = (int)sw.Right + Theme.Scale(this, Theme.Compact ? 10 : 14);
         }
         else
         {
-            x += GripWidth + Theme.Scale(this, 6);
+            x += GripWidth + Theme.Scale(this, Theme.Compact ? 4 : 6);
         }
         // -1 keeps the number column empty so titles line up with numbered rows
         if (row.Position != 0)
         {
-            int numberWidth = Theme.Scale(this, 26);
+            int numberWidth = Theme.Scale(this, Theme.Compact ? 22 : 26);
             if (row.Position > 0)
                 TextRenderer.DrawText(g, row.Position.ToString(), Theme.Small, new Rectangle(x, card.Y, numberWidth, card.Height), Theme.Faint,
                     line | TextFormatFlags.VerticalCenter);
             x += numberWidth;
         }
 
-        int right = card.Right - Theme.Scale(this, 12);
+        int right = card.Right - Theme.Scale(this, Theme.Compact ? 8 : 12);
         Rectangle action = ActionBounds(card, row, g);
         if (row.Action != null)
         {
-            Theme.FillRounded(g, Theme.Surface, action, Theme.Scale(this, 5));
-            Theme.DrawRounded(g, Theme.Border, action, Theme.Scale(this, 5));
-            int gx = action.X + Theme.Scale(this, 12);
+            float actionRadius = Theme.Scale(this, Theme.Compact ? 4 : 5);
+            Theme.FillRounded(g, Theme.Surface, action, actionRadius);
+            Theme.DrawRounded(g, Theme.Border, action, actionRadius);
+            int gx = action.X + Theme.Scale(this, Theme.Compact ? 8 : 12);
             TextRenderer.DrawText(g, Theme.IconAdd, Theme.IconsSmall, new Rectangle(gx, action.Y, Theme.Scale(this, 12), action.Height), Theme.Accent,
                 line | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
-            TextRenderer.DrawText(g, row.Action, Theme.Body, new Rectangle(gx + Theme.Scale(this, 18), action.Y, action.Width, action.Height), Theme.Text,
+            TextRenderer.DrawText(g, row.Action, Theme.Compact ? Theme.Small : Theme.Body, new Rectangle(gx + Theme.Scale(this, Theme.Compact ? 15 : 18), action.Y, action.Width, action.Height), Theme.Text,
                 line | TextFormatFlags.VerticalCenter);
-            right = action.X - Theme.Scale(this, 10);
+            right = action.X - Theme.Scale(this, Theme.Compact ? 6 : 10);
         }
         if (row.Badge != null)
-            right -= Theme.DrawPill(g, this, row.Badge, row.BadgeTone, right, card.Y + card.Height / 2) + Theme.Scale(this, 10);
+            right -= Theme.DrawPill(g, this, row.Badge, row.BadgeTone, right, card.Y + card.Height / 2) + Theme.Scale(this, Theme.Compact ? 6 : 10);
 
         // switched-off names stay readable; the grey switch already says they are off
         Color titleColor = row.Dimmed ? Theme.Mix(Theme.Text, Theme.Muted, 0.35f) : Theme.Text;
-        int titleHeight = Theme.Strong.Height, subHeight = Theme.Small.Height;
-        int top = card.Y + (card.Height - titleHeight - subHeight - Theme.Scale(this, 2)) / 2;
-        TextRenderer.DrawText(g, row.Title, Theme.Strong, new Rectangle(x, top, right - x, titleHeight), titleColor, line);
-        if (row.Subtitle.Length > 0)
-            TextRenderer.DrawText(g, row.Subtitle, Theme.Small, new Rectangle(x, top + titleHeight + Theme.Scale(this, 2), right - x, subHeight), Theme.Muted, line);
+        if (Theme.Compact)
+        {
+            int avail = right - x;
+            if (avail > 0)
+            {
+                if (row.Subtitle.Length > 0)
+                {
+                    int gap = Theme.Scale(this, 8);
+                    int titleWidth = TextRenderer.MeasureText(g, row.Title, Theme.Strong, Size.Empty, TextFormatFlags.NoPadding).Width;
+                    int subAvail = avail - titleWidth - gap;
+                    if (subAvail >= Theme.Scale(this, 56))
+                    {
+                        TextRenderer.DrawText(g, row.Title, Theme.Strong, new Rectangle(x, card.Y, titleWidth, card.Height), titleColor, line | TextFormatFlags.VerticalCenter);
+                        TextRenderer.DrawText(g, row.Subtitle, Theme.Small, new Rectangle(x + titleWidth + gap, card.Y, subAvail, card.Height), Theme.Muted, line | TextFormatFlags.VerticalCenter);
+                    }
+                    else
+                    {
+                        TextRenderer.DrawText(g, row.Title, Theme.Strong, new Rectangle(x, card.Y, avail, card.Height), titleColor, line | TextFormatFlags.VerticalCenter);
+                    }
+                }
+                else
+                {
+                    TextRenderer.DrawText(g, row.Title, Theme.Strong, new Rectangle(x, card.Y, avail, card.Height), titleColor, line | TextFormatFlags.VerticalCenter);
+                }
+            }
+        }
+        else
+        {
+            int titleHeight = Theme.Strong.Height, subHeight = Theme.Small.Height;
+            int top = card.Y + (card.Height - titleHeight - subHeight - Theme.Scale(this, 2)) / 2;
+            TextRenderer.DrawText(g, row.Title, Theme.Strong, new Rectangle(x, top, right - x, titleHeight), titleColor, line);
+            if (row.Subtitle.Length > 0)
+                TextRenderer.DrawText(g, row.Subtitle, Theme.Small, new Rectangle(x, top + titleHeight + Theme.Scale(this, 2), right - x, subHeight), Theme.Muted, line);
+        }
 
         if (dropInsert == index || (dropInsert == Items.Count && index == Items.Count - 1))
         {
             int y = dropInsert == index ? bounds.Top : bounds.Bottom - Theme.Scale(this, 3);
             Theme.FillRounded(g, Theme.Accent, new RectangleF(card.X, y, card.Width, Theme.Scale(this, 3)), Theme.Scale(this, 2));
         }
+    }
+
+    private static string RowTip(ModRow row)
+    {
+        if (!Theme.Compact)
+            return row.Tip ?? "";
+        string header = row.Subtitle.Length > 0 ? $"{row.Title}\n{row.Subtitle}" : row.Title;
+        return string.IsNullOrEmpty(row.Tip) ? header : $"{header}\n\n{row.Tip}";
     }
 
     private (int Index, Rectangle Card) Hit(Point p)
@@ -381,7 +428,7 @@ internal sealed class ModList : ListBox
             hover = index;
             InvalidateRow(old);
             InvalidateRow(hover);
-            tip.SetToolTip(this, index >= 0 ? ((ModRow)Items[index]).Tip ?? "" : "");
+            tip.SetToolTip(this, index >= 0 ? RowTip((ModRow)Items[index]) : "");
         }
         if (AllowReorder && !locked && dragIndex >= 0 && e.Button == MouseButtons.Left &&
             (Math.Abs(e.X - dragFrom.X) > SystemInformation.DragSize.Width || Math.Abs(e.Y - dragFrom.Y) > SystemInformation.DragSize.Height))

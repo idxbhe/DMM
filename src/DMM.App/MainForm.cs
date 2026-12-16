@@ -188,7 +188,7 @@ internal sealed partial class MainForm : Form
 
     private void BuildFrame()
     {
-        nav.Width = Theme.Scale(this, 236);
+        nav.Width = Theme.Scale(this, Theme.Compact ? 204 : 236);
         nav.Add(new NavRail.Entry(PageOrder, Theme.IconList, "Load Order"));
         nav.Add(new NavRail.Entry(PageLibrary, Theme.IconFolder, "Mods Folder"));
         nav.Add(new NavRail.Entry(PagePresets, Theme.IconPresets, "Presets"));
@@ -201,10 +201,10 @@ internal sealed partial class MainForm : Form
         gameTimer.Start();
         statusTimer.Tick += (_, _) => OnStatusTick();
 
-        int side = Theme.Scale(this, 28);
-        top.Padding = new Padding(side, Theme.Scale(this, 22), side, Theme.Scale(this, 4));
-        header.Margin = new Padding(0, 0, 0, Theme.Scale(this, 14));
-        infoBar.Margin = new Padding(0, 0, 0, Theme.Scale(this, 14));
+        int side = Theme.Scale(this, Theme.Compact ? 16 : 28);
+        top.Padding = new Padding(side, Theme.Scale(this, Theme.Compact ? 12 : 22), side, Theme.Scale(this, Theme.Compact ? 2 : 4));
+        header.Margin = new Padding(0, 0, 0, Theme.Scale(this, Theme.Compact ? 8 : 14));
+        infoBar.Margin = new Padding(0, 0, 0, Theme.Scale(this, Theme.Compact ? 8 : 14));
         top.Add(header, infoBar);
         applyButton.Click += (_, _) => RunApply(force: false);
         addFileButton.Click += (_, _) => AddFileDialog();
@@ -213,19 +213,19 @@ internal sealed partial class MainForm : Form
         openLogButton.Click += (_, _) => OpenPath(Log.FilePath);
 
         busyBar.Height = Theme.Scale(this, 3);
-        statusLine.Padding = new Padding(Theme.Scale(this, 14), 0, side, 0);
+        statusLine.Padding = new Padding(Theme.Scale(this, Theme.Compact ? 10 : 14), 0, side, 0);
         pages.Padding = new Padding(side, 0, side, 0);
 
         // search at the bottom left: filters both mod lists as you type, Escape clears it
-        int searchHeight = Theme.Body.Height + Theme.Scale(this, 14);
+        int searchHeight = Theme.Body.Height + Theme.Scale(this, Theme.Compact ? 10 : 14);
         // children kept clear of the rounded border on every side, so they do not paint over its corners
         int inset = Math.Max(Theme.Scale(this, 3), (searchHeight - searchBox.PreferredHeight) / 2);
         searchCard.Dock = DockStyle.Left;
-        searchCard.Width = Theme.Scale(this, 260);
+        searchCard.Width = Theme.Scale(this, Theme.Compact ? 230 : 260);
         searchCard.Padding = new Padding(Theme.Scale(this, 6), inset, Theme.Scale(this, 10), inset);
         searchCard.Controls.Add(searchBox);
         searchCard.Controls.Add(new Label { Dock = DockStyle.Left, Width = Theme.Scale(this, 24), Text = Theme.IconSearch, Font = Theme.IconsSmall, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleCenter });
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = searchHeight + Theme.Scale(this, 14), Padding = new Padding(side, Theme.Scale(this, 6), 0, Theme.Scale(this, 8)) };
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = searchHeight + Theme.Scale(this, Theme.Compact ? 10 : 14), Padding = new Padding(side, Theme.Scale(this, Theme.Compact ? 4 : 6), 0, Theme.Scale(this, Theme.Compact ? 6 : 8)) };
         footer.Controls.Add(statusLine);
         footer.Controls.Add(searchCard);
         searchBox.TextChanged += (_, _) =>
@@ -259,7 +259,7 @@ internal sealed partial class MainForm : Form
 
     private void BuildWorkspace()
     {
-        workspace.SplitterWidth = Theme.Scale(this, 16);
+        workspace.SplitterWidth = Theme.Scale(this, Theme.Compact ? 12 : 16);
         // SplitContainer draws a dotted focus frame on its splitter once dragged; hand focus back to the list instead
         workspace.TabStop = false;
         // visible splitter grip in the scrollbar track colour, so the drag handle can be found
@@ -283,7 +283,7 @@ internal sealed partial class MainForm : Form
         };
 
         // load order
-        orderCard.Padding = new Padding(Theme.Scale(this, 6));
+        orderCard.Padding = new Padding(Theme.Scale(this, Theme.Compact ? 4 : 6));
         orderEmpty.Text = "No mods in the load order yet.\n\nDrop .mgsv or .zip files on this window, or add them from the Mods folder page.";
         orderList.SelectedIndexChanged += (_, _) => { if (!orderList.Refreshing) ShowSelection(); };
         orderList.ToggleClicked += row =>
@@ -325,7 +325,7 @@ internal sealed partial class MainForm : Form
         orderCard.Controls.Add(orderBar);
 
         // mods folder
-        libraryCard.Padding = new Padding(Theme.Scale(this, 6));
+        libraryCard.Padding = new Padding(Theme.Scale(this, Theme.Compact ? 4 : 6));
         libraryList.SelectedIndexChanged += (_, _) => { if (!libraryList.Refreshing) ShowSelection(); };
         libraryList.ActionClicked += row => AddSources(row.Tag is ModSource s ? [s] : []);
         libraryList.RowActivated += row => AddSources(row.Action != null && row.Tag is ModSource s ? [s] : []);
@@ -346,15 +346,15 @@ internal sealed partial class MainForm : Form
 
         // Show Conflicts sits above the load order card, so the toolbar keeps its room in a narrow list
         showConflicts.Dock = DockStyle.Left;
-        orderTop.Height = Theme.Scale(this, 38);
-        orderTop.Padding = new Padding(Theme.Scale(this, 2), 0, Theme.Scale(this, 10), Theme.Scale(this, 6));
+        orderTop.Height = Theme.Scale(this, Theme.Compact ? 32 : 38);
+        orderTop.Padding = new Padding(Theme.Scale(this, 2), 0, Theme.Scale(this, Theme.Compact ? 6 : 10), Theme.Scale(this, Theme.Compact ? 4 : 6));
         // the mod count sits on this line, right-aligned, so it never shares the toolbar with the sort buttons
         orderTop.Controls.Add(orderCount);
         orderTop.Controls.Add(allOn);
-        orderTop.Controls.Add(new Panel { Dock = DockStyle.Left, Width = Theme.Scale(this, 18) });
+        orderTop.Controls.Add(new Panel { Dock = DockStyle.Left, Width = Theme.Scale(this, Theme.Compact ? 12 : 18) });
         onOff.Dock = DockStyle.Left;
         orderTop.Controls.Add(onOff);
-        orderTop.Controls.Add(new Panel { Dock = DockStyle.Left, Width = Theme.Scale(this, 14) });
+        orderTop.Controls.Add(new Panel { Dock = DockStyle.Left, Width = Theme.Scale(this, Theme.Compact ? 10 : 14) });
         orderTop.Controls.Add(showConflicts);
         onOff.SelectedChanged += _ =>
         {
@@ -427,7 +427,7 @@ internal sealed partial class MainForm : Form
 
     private Panel Toolbar(Label? text, params Control[] buttons)
     {
-        var bar = new Panel { Dock = DockStyle.Top, Height = Theme.Scale(this, 40), Padding = new Padding(Theme.Scale(this, text == null ? 4 : 10), 0, 0, Theme.Scale(this, 4)) };
+        var bar = new Panel { Dock = DockStyle.Top, Height = Theme.Scale(this, Theme.Compact ? 34 : 40), Padding = new Padding(Theme.Scale(this, text == null ? 4 : 10), 0, 0, Theme.Scale(this, Theme.Compact ? 2 : 4)) };
         var right = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = new Padding(0, Theme.Scale(this, 2), 0, 0) };
         // the sort control sits at the left edge, over the rows it sorts; the buttons stay at the right
         // sized by hand: AutoSize left the Mods Folder sort cut off, since that card is built hidden
@@ -451,13 +451,20 @@ internal sealed partial class MainForm : Form
 
     private void BuildDetails()
     {
-        int pad = Theme.Scale(this, 22);
-        detailsCard.Padding = new Padding(pad, Theme.Scale(this, 20), Theme.Scale(this, 6), Theme.Scale(this, 6));
-        detailsHead.Padding = new Padding(0, 0, pad - Theme.Scale(this, 6), 0);
+        int pad = Theme.Scale(this, Theme.Compact ? 14 : 22);
+        int edge = Theme.Scale(this, Theme.Compact ? 4 : 6);
+        detailsCard.Padding = new Padding(pad, Theme.Scale(this, Theme.Compact ? 12 : 20), edge, edge);
+        detailsHead.Padding = new Padding(0, 0, pad - edge, 0);
+        if (Theme.Compact)
+        {
+            modSubtitle.Margin = new Padding(0, 0, 0, Theme.Scale(this, 6));
+            modChips.Margin = new Padding(0, 0, 0, Theme.Scale(this, 8));
+            modActions.Margin = new Padding(0, 0, 0, Theme.Scale(this, 8));
+        }
         detailsHead.Add(modTitle, modSubtitle, modChips, modActions);
         foreach (UiButton button in new[] { detailAdd, detailToggle, detailReapply, detailRemove, detailShow })
         {
-            button.Margin = new Padding(0, 0, Theme.Scale(this, 8), 0);
+            button.Margin = new Padding(0, 0, Theme.Scale(this, Theme.Compact ? 6 : 8), 0);
             modActions.Controls.Add(button);
         }
         detailAdd.Click += (_, _) => { if (CurrentSource() is { } s) AddSources([s]); };
@@ -484,12 +491,12 @@ internal sealed partial class MainForm : Form
             conflictsPanel.Visible = index == 2;
         };
 
-        overview.Padding = new Padding(0, Theme.Scale(this, 14), pad - Theme.Scale(this, 6), Theme.Scale(this, 6));
+        overview.Padding = new Padding(0, Theme.Scale(this, Theme.Compact ? 8 : 14), pad - edge, edge);
         overviewScroll.BackColor = Theme.Surface;
-        overviewScroll.Padding = new Padding(Theme.Scale(this, 16), Theme.Scale(this, 14), Theme.Scale(this, 12), Theme.Scale(this, 14));
-        conflictCallout.Margin = new Padding(0, 0, 0, Theme.Scale(this, 12));
-        var divider = new Divider { Margin = new Padding(0, Theme.Scale(this, 16), 0, 0) };
-        descriptionHeading.Margin = new Padding(0, Theme.Scale(this, 16), 0, Theme.Scale(this, 8));
+        overviewScroll.Padding = new Padding(Theme.Scale(this, Theme.Compact ? 12 : 16), Theme.Scale(this, Theme.Compact ? 10 : 14), Theme.Scale(this, Theme.Compact ? 10 : 12), Theme.Scale(this, Theme.Compact ? 10 : 14));
+        conflictCallout.Margin = new Padding(0, 0, 0, Theme.Scale(this, Theme.Compact ? 8 : 12));
+        var divider = new Divider { Margin = new Padding(0, Theme.Scale(this, Theme.Compact ? 10 : 16), 0, 0) };
+        descriptionHeading.Margin = new Padding(0, Theme.Scale(this, Theme.Compact ? 10 : 16), 0, Theme.Scale(this, Theme.Compact ? 6 : 8));
         description.Margin = Padding.Empty;
         overviewScroll.Add(conflictCallout, facts, divider, descriptionHeading, description);
         overviewBox.Controls.Add(overviewScroll);
@@ -499,16 +506,16 @@ internal sealed partial class MainForm : Form
         description.BackColor = Theme.Surface;
         description.ForeColor = Theme.Text;
 
-        filesPanel.Padding = new Padding(0, Theme.Scale(this, 12), Theme.Scale(this, 4), 0);
+        filesPanel.Padding = new Padding(0, Theme.Scale(this, Theme.Compact ? 8 : 12), Theme.Scale(this, 4), 0);
         files.AddColumns(("Goes to", 150), ("Path", 360), ("Hash", 140), ("ContentHash", 240), ("Note", 200));
         filesPanel.Controls.Add(files);
-        filesPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = Theme.Scale(this, 10) });
+        filesPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = Theme.Scale(this, Theme.Compact ? 6 : 10) });
         filesPanel.Controls.Add(filesNote);
 
         conflictsPanel.Padding = filesPanel.Padding;
         conflictList.AddColumns(("File", 300), ("In", 130), ("Mods, in load order", 260), ("Used", 160));
         conflictsPanel.Controls.Add(conflictList);
-        conflictsPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = Theme.Scale(this, 10) });
+        conflictsPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = Theme.Scale(this, Theme.Compact ? 6 : 10) });
         conflictsPanel.Controls.Add(conflictsNote);
 
         pivotBody.Controls.AddRange([overview, filesPanel, conflictsPanel]);

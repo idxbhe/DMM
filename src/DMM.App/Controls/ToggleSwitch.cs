@@ -84,8 +84,9 @@ internal sealed class ToggleSwitch : Control
             Theme.FillRounded(g, enabled ? Theme.Accent : Theme.Faint, track, radius);
         else
             Theme.DrawRounded(g, enabled ? Theme.Muted : Theme.Faint, track, radius);
-        float knob = track.Height - Theme.Scale(owner, 8);
-        float x = on ? track.Right - knob - Theme.Scale(owner, 4) : track.X + Theme.Scale(owner, 4);
+        float knobPad = Theme.Scale(owner, track.Height < Theme.Scale(owner, 18) ? 3 : 4);
+        float knob = Math.Max(4f, track.Height - knobPad * 2f);
+        float x = on ? track.Right - knob - knobPad : track.X + knobPad;
         using var brush = new SolidBrush(on ? Theme.AccentText : enabled ? Theme.Muted : Theme.Faint);
         g.FillEllipse(brush, x, track.Y + (track.Height - knob) / 2f, knob, knob);
     }

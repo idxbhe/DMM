@@ -21,6 +21,8 @@ public sealed class QarArchive : IDisposable
 {
     private const uint LuaMagic8 = 0xA0F8EFE6;
     private const uint LuaMagic16 = 0xE3F8EFE6;
+    private const int HeaderCoalesceGap = 16 << 10;
+    private const int HeaderReadBufferSize = 256 << 10;
 
     private readonly SafeFileHandle handle;
     private readonly Dictionary<ulong, QarEntryInfo> byHash;
@@ -53,7 +55,7 @@ public sealed class QarArchive : IDisposable
                 throw new InvalidDataException($"{path}: too small for a QAR archive");
 
             Span<byte> header = stackalloc byte[QarCipher.HeaderSize];
-            RandomAccess.Read(handle, header, 0);
+            ReadExactly(handle, path, header, 0);
             if (BinaryPrimitives.ReadUInt32LittleEndian(header) != QarCipher.Magic)
                 throw new InvalidDataException($"{path}: not a QAR archive");
             uint flags = BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) ^ QarCipher.Mask1;
@@ -63,24 +65,81 @@ public sealed class QarArchive : IDisposable
                 throw new InvalidDataException($"{path}: entry count {count} does not fit the file");
 
             byte[] sectionBytes = new byte[8 * count];
-            RandomAccess.Read(handle, sectionBytes, QarCipher.HeaderSize);
+            ReadExactly(handle, path, sectionBytes, QarCipher.HeaderSize);
             QarCipher.CryptSections(sectionBytes);
 
-            var entries = new List<QarEntryInfo>((int)count);
-            Span<byte> entryHeader = stackalloc byte[QarCipher.EntryHeaderSize];
-            for (int i = 0; i < count; i++)
+            int entryCount = (int)count;
+            var offsets = new long[entryCount];
+            bool sorted = true;
+            for (int i = 0; i < entryCount; i++)
             {
                 ulong section = BinaryPrimitives.ReadUInt64LittleEndian(sectionBytes.AsSpan(i * 8));
                 long offset = (long)(section >> 40) << shift;
                 if (offset + QarCipher.EntryHeaderSize > length)
                     throw new InvalidDataException($"{path}: entry {i} header at {offset} is past the end of the file");
-                RandomAccess.Read(handle, entryHeader, offset);
-                QarEntryInfo entry = ParseEntryHeader(entryHeader, offset);
-                if (entry.StoredSize > int.MaxValue - QarCipher.EntryHeaderSize || offset + entry.RawLength > length)
-                    throw new InvalidDataException($"{path}: entry {entry.Hash:x16} data is past the end of the file");
-                entries.Add(entry);
+                offsets[i] = offset;
+                if (i > 0 && offset < offsets[i - 1])
+                    sorted = false;
             }
-            return new QarArchive(path, handle, flags, length, entries);
+
+            int[]? order = null;
+            if (!sorted)
+            {
+                order = new int[entryCount];
+                for (int i = 0; i < entryCount; i++)
+                    order[i] = i;
+                Array.Sort(order, (a, b) => offsets[a].CompareTo(offsets[b]));
+            }
+
+            var parsed = new QarEntryInfo[entryCount];
+            Span<byte> singleHeader = stackalloc byte[QarCipher.EntryHeaderSize];
+            byte[]? readBuffer = null;
+            int pos = 0;
+            while (pos < entryCount)
+            {
+                int first = sorted ? pos : order![pos];
+                long windowStart = offsets[first];
+                long windowEnd = windowStart + QarCipher.EntryHeaderSize;
+                int end = pos + 1;
+                while (end < entryCount)
+                {
+                    int next = sorted ? end : order![end];
+                    long nextOffset = offsets[next];
+                    long nextEnd = nextOffset + QarCipher.EntryHeaderSize;
+                    if (nextOffset - windowEnd > HeaderCoalesceGap || nextEnd - windowStart > HeaderReadBufferSize)
+                        break;
+                    if (nextEnd > windowEnd)
+                        windowEnd = nextEnd;
+                    end++;
+                }
+
+                int spanLength = (int)(windowEnd - windowStart);
+                if (spanLength == QarCipher.EntryHeaderSize && end == pos + 1)
+                {
+                    ReadExactly(handle, path, singleHeader, windowStart);
+                    QarEntryInfo entry = ParseEntryHeader(singleHeader, windowStart);
+                    if (entry.StoredSize > int.MaxValue - QarCipher.EntryHeaderSize || windowStart + entry.RawLength > length)
+                        throw new InvalidDataException($"{path}: entry {entry.Hash:x16} data is past the end of the file");
+                    parsed[first] = entry;
+                }
+                else
+                {
+                    readBuffer ??= new byte[HeaderReadBufferSize];
+                    Span<byte> window = readBuffer.AsSpan(0, spanLength);
+                    ReadExactly(handle, path, window, windowStart);
+                    for (int k = pos; k < end; k++)
+                    {
+                        int index = sorted ? k : order![k];
+                        long offset = offsets[index];
+                        QarEntryInfo entry = ParseEntryHeader(window.Slice((int)(offset - windowStart), QarCipher.EntryHeaderSize), offset);
+                        if (entry.StoredSize > int.MaxValue - QarCipher.EntryHeaderSize || offset + entry.RawLength > length)
+                            throw new InvalidDataException($"{path}: entry {entry.Hash:x16} data is past the end of the file");
+                        parsed[index] = entry;
+                    }
+                }
+                pos = end;
+            }
+            return new QarArchive(path, handle, flags, length, [.. parsed]);
         }
         catch
         {
@@ -156,13 +215,26 @@ public sealed class QarArchive : IDisposable
         return output.ToArray();
     }
 
-    private void ReadExactly(Span<byte> destination, long offset)
+    internal bool IsKeyedLua(QarEntryInfo entry)
+    {
+        if (entry.StoredSize < 8)
+            return false;
+        Span<byte> head = stackalloc byte[8];
+        ReadExactly(head, entry.Offset + QarCipher.EntryHeaderSize);
+        QarCipher.CryptData(head, (uint)(entry.Hash & 0xFFFFFFFF));
+        uint magic = BinaryPrimitives.ReadUInt32LittleEndian(head);
+        return magic == LuaMagic8 || (magic == LuaMagic16 && entry.StoredSize >= 16);
+    }
+
+    private void ReadExactly(Span<byte> destination, long offset) => ReadExactly(handle, Path, destination, offset);
+
+    private static void ReadExactly(SafeFileHandle handle, string path, Span<byte> destination, long offset)
     {
         while (destination.Length > 0)
         {
             int read = RandomAccess.Read(handle, destination, offset);
             if (read <= 0)
-                throw new EndOfStreamException($"{Path}: unexpected end of file at {offset}");
+                throw new EndOfStreamException($"{path}: unexpected end of file at {offset}");
             destination = destination[read..];
             offset += read;
         }

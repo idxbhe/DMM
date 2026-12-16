@@ -47,6 +47,7 @@ public static class ConflictScanner
         foreach ((string id, ModEntry meta) in modsInOrder)
         {
             ModFileSet files = ModFiles.Read(meta, dictionary);
+            var modPacks = new HashSet<string>(StringComparer.Ordinal);
             foreach (ModQarFile file in files.Qar)
             {
                 if (!file.IsPack || file.ToOne)
@@ -54,6 +55,7 @@ public static class ConflictScanner
                     Add(file.ToOne ? textures : dat, file.Hash, file.QarPath, id);
                     continue;
                 }
+                modPacks.Add(file.QarPath);
                 // packs are merged file by file at install, so only the files inside them can clash
                 if (!packOwners.TryGetValue(file.QarPath, out List<string>? owners))
                     packOwners[file.QarPath] = owners = [];
@@ -68,7 +70,7 @@ public static class ConflictScanner
             }
             foreach ((string pack, List<string> inner) in files.PackFiles)
             {
-                if (!files.Qar.Any(q => q.IsPack && !q.ToOne && q.QarPath == pack))
+                if (!modPacks.Contains(pack))
                     continue;
                 AddPackFiles(packs, pack, inner, id);
             }

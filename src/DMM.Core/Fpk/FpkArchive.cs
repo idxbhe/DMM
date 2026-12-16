@@ -11,7 +11,7 @@ namespace DMM.Core.Fpk;
 public sealed class FpkEntry
 {
     public required string Name { get; init; }
-    public required byte[] Data { get; init; }
+    public required ReadOnlyMemory<byte> Data { get; init; }
     public required byte[] Md5 { get; init; }
     public byte[]? EncryptedName { get; init; }
 
@@ -33,7 +33,13 @@ public sealed class FpkArchive
 
     public static bool IsFpkdName(string fileName) => fileName.EndsWith(".fpkd", StringComparison.OrdinalIgnoreCase);
 
-    public static FpkArchive Read(ReadOnlySpan<byte> data, FpkDictionary dictionary)
+    public static FpkArchive Read(byte[] data, FpkDictionary dictionary) => Read(data.AsMemory(), dictionary);
+
+    public static FpkArchive Read(ReadOnlyMemory<byte> data, FpkDictionary dictionary) => ReadCore(data.Span, data, hasMemory: true, dictionary);
+
+    public static FpkArchive Read(ReadOnlySpan<byte> data, FpkDictionary dictionary) => ReadCore(data, default, hasMemory: false, dictionary);
+
+    private static FpkArchive ReadCore(ReadOnlySpan<byte> data, ReadOnlyMemory<byte> memory, bool hasMemory, FpkDictionary dictionary)
     {
         if (data.Length < HeaderSize || BinaryPrimitives.ReadUInt32LittleEndian(data) != MagicFoxf)
             throw new InvalidDataException("not an FPK archive");
@@ -78,9 +84,10 @@ public sealed class FpkArchive
             }
 
             string name = EntryFileName(value);
-            byte[] content = data.Slice((int)dataOffset, dataSize).ToArray();
-            if (content.Length > 0 && (content[0] == 0x1B || content[0] == 0x1C) && TryDecryptData(content, name, out byte[] decrypted))
-                content = decrypted;
+            ReadOnlySpan<byte> slice = data.Slice((int)dataOffset, dataSize);
+            ReadOnlyMemory<byte> content = slice.Length > 0 && (slice[0] == 0x1B || slice[0] == 0x1C) && TryDecryptData(slice, name, out byte[] decrypted)
+                ? decrypted
+                : hasMemory ? memory.Slice((int)dataOffset, dataSize) : slice.ToArray();
 
             archive.Entries.Add(new FpkEntry { Name = name, Data = content, Md5 = md5, EncryptedName = encryptedName });
         }
@@ -109,7 +116,7 @@ public sealed class FpkArchive
     }
 
     // GzsTool FpkEntry.TryDecryptData
-    private static bool TryDecryptData(byte[] data, string entryName, out byte[] result)
+    private static bool TryDecryptData(ReadOnlySpan<byte> data, string entryName, out byte[] result)
     {
         result = new byte[data.Length - 1];
         string fileName = entryName[(entryName.LastIndexOfAny(['\\', '/']) + 1)..].ToLowerInvariant();
@@ -170,7 +177,7 @@ public sealed class FpkArchive
         for (int i = 0; i < References.Count; i++)
             referenceNames[i].CopyTo(bytes, referenceStrings[i].Offset);
         for (int i = 0; i < Entries.Count; i++)
-            Entries[i].Data.CopyTo(bytes, (int)dataPositions[i].Offset);
+            Entries[i].Data.Span.CopyTo(bytes.AsSpan((int)dataPositions[i].Offset));
 
         uint fileSize = (uint)cursor;
         BinaryPrimitives.WriteUInt32LittleEndian(h, MagicFoxf);

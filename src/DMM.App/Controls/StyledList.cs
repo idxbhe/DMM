@@ -18,7 +18,7 @@ internal sealed class StyledList : ListView
         ForeColor = Theme.Text;
         Font = Theme.Body;
         DoubleBuffered = true;
-        rowHeight.ImageSize = new Size(1, Theme.Scale(this, 30));
+        rowHeight.ImageSize = new Size(1, Theme.Scale(this, Theme.Compact ? 24 : 30));
         SmallImageList = rowHeight;
     }
 

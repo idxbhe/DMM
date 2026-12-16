@@ -19,7 +19,7 @@ internal sealed partial class MainForm
 
     private void BuildPresets()
     {
-        presetsCard.Padding = new Padding(Theme.Scale(this, 6));
+        presetsCard.Padding = new Padding(Theme.Scale(this, Theme.Compact ? 4 : 6));
         presetsEmpty.Text = "No presets yet.\n\nSet up the load order, then use Save current as preset.";
         presetList.FilesDropped += DropFiles;
         presetList.ActionClicked += row => { if (row.Tag is Preset p) LoadPreset(p); };

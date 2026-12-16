@@ -38,7 +38,7 @@ internal sealed class FactsGrid : Control
     }
 
     private const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.TextBoxControl;
-    private int RowGap => Theme.Scale(this, 7);
+    private int RowGap => Theme.Scale(this, Theme.Compact ? 4 : 7);
 
     private int NameWidth() =>
         facts.Count == 0 ? 0 : facts.Max(f => TextRenderer.MeasureText(f.Name, Theme.Strong, Size.Empty, TextFormatFlags.NoPadding).Width) + Theme.Scale(this, 20);

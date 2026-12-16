@@ -44,12 +44,12 @@ internal sealed class UiButton : Button
 
     public override Size GetPreferredSize(Size proposedSize)
     {
-        int height = Theme.Scale(this, 32);
+        int height = Theme.Scale(this, Theme.Compact ? 28 : 32);
         if (Kind == ButtonKind.Icon)
             return new Size(height, height);
-        int width = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.Scale(this, 28);
+        int width = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.Scale(this, Theme.Compact ? 22 : 28);
         if (Glyph != null)
-            width += Theme.Scale(this, 22);
+            width += Theme.Scale(this, Theme.Compact ? 18 : 22);
         return new Size(width, height);
     }
 

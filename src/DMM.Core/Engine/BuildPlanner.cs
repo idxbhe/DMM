@@ -55,6 +55,7 @@ public static class BuildPlanner
         var packSteps = new Dictionary<string, List<PackStep>>(StringComparer.Ordinal);
         var gameDir = new Dictionary<string, GameDirFile>(StringComparer.OrdinalIgnoreCase);
         var wmv = new List<ulong>();
+        var wmvSeen = new HashSet<ulong>();
 
         foreach (LibraryMod mod in mods)
         {
@@ -80,7 +81,7 @@ public static class BuildPlanner
                 gameDir[relative] = new GameDirFile(relative, mod.Id, mod, zipName, Md5Key.ToHex(mod.FileMd5(zipName)));
             }
             foreach (ModWmvEntry entry in mod.Metadata.ModWmvEntries)
-                if (!wmv.Contains(entry.Hash))
+                if (wmvSeen.Add(entry.Hash))
                     wmv.Add(entry.Hash);
         }
 

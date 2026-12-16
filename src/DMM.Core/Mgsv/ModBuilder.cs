@@ -1,5 +1,6 @@
 // Builds a .mgsv from a mod folder like MakeBite
 using System.IO.Compression;
+using System.Security.Cryptography;
 using DMM.Core.Fpk;
 using DMM.Core.Hashing;
 using DMM.Core.Logging;
@@ -32,7 +33,7 @@ public sealed record ModInfo(string Name, string Version, string Author, string 
 /// <summary>Everything a build will put in the .mgsv, worked out from the folder without writing anything.</summary>
 public sealed class ModBuildPlan
 {
-    public sealed record Pack(string RelativePath, bool Fpkd, List<(string InFpkPath, string? SourceFile, byte[]? Data)> Files, string? FromPrebuilt);
+    public sealed record Pack(string RelativePath, bool Fpkd, List<(string InFpkPath, string? SourceFile, ReadOnlyMemory<byte>? Data)> Files, string? FromPrebuilt);
 
     public required string SourceDir { get; init; }
     public List<Pack> Packs { get; } = [];
@@ -146,7 +147,7 @@ public static class ModBuilder
         {
             string dest = folder.Replace("_fpk", ".fpk");
             bool fpkd = dest.EndsWith(".fpkd", StringComparison.OrdinalIgnoreCase);
-            var files = new List<(string, string?, byte[]?)>();
+            var files = new List<(string, string?, ReadOnlyMemory<byte>?)>();
             if (prebuilt == null)
             {
                 string full = Path.Combine(root, folder.Replace('\\', Path.DirectorySeparatorChar));
@@ -295,37 +296,55 @@ public static class ModBuilder
 
     private static void WritePackage(ModBuildPlan plan, MakeBiteModEntry meta, string temp)
     {
-        using (FileStream stream = new(temp, FileMode.Create, FileAccess.Write))
+        using (FileStream stream = new(temp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
         {
-            var packBytes = new Dictionary<ModBuildPlan.Pack, byte[]>();
-            foreach (ModBuildPlan.Pack pack in plan.Packs)
+            var packResults = new (List<MakeBiteFpkEntry> Entries, byte[] Bytes)[plan.Packs.Count];
+            if (plan.Packs.Count == 1)
             {
-                string fpkFile = FoxPath.ToQarPath(pack.RelativePath);
-                var data = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-                foreach ((string inFpk, string? source, byte[]? bytes) in pack.Files)
+                packResults[0] = BuildPack(plan.Packs[0]);
+            }
+            else if (plan.Packs.Count > 1)
+            {
+                try
                 {
-                    byte[] content = bytes ?? File.ReadAllBytes(source!);
-                    data[inFpk] = content;
-                    meta.ModFpkEntries.Add(new MakeBiteFpkEntry { FilePath = inFpk, FpkFile = fpkFile, ContentHash = Md5Key.ToHex(Md5Key.Of(content)) });
+                    var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 4) };
+                    Parallel.For(0, plan.Packs.Count, options, i => packResults[i] = BuildPack(plan.Packs[i]));
                 }
-                // GzsLib.WriteFpkArchive: sorted, no references
-                var archive = new FpkArchive { IsFpkd = pack.Fpkd };
-                foreach (string name in FpkLayout.SortFpkFiles(pack.Fpkd, data.Keys.ToList()))
-                    archive.Entries.Add(new FpkEntry { Name = name, Data = data[name], Md5 = [] });
-                packBytes[pack] = archive.Write();
+                catch (AggregateException e)
+                {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.Flatten().InnerExceptions[0]).Throw();
+                }
             }
 
+            var packBytes = new Dictionary<ModBuildPlan.Pack, byte[]>(plan.Packs.Count);
+            for (int i = 0; i < plan.Packs.Count; i++)
+            {
+                meta.ModFpkEntries.AddRange(packResults[i].Entries);
+                packBytes[plan.Packs[i]] = packResults[i].Bytes;
+            }
+
+            byte[] buffer = new byte[1 << 20];
             foreach ((string relative, ModBuildPlan.Pack? builtPack) in plan.QarFiles)
             {
                 string qarPath = FoxPath.ToQarPath(relative);
-                byte[] content = builtPack != null ? packBytes[builtPack] : File.ReadAllBytes(Full(plan, relative));
-                Add(zip, QarZipPath(relative), content);
+                string contentHash;
+                if (builtPack != null)
+                {
+                    byte[] content = packBytes[builtPack];
+                    packBytes.Remove(builtPack);
+                    Add(zip, QarZipPath(relative), content);
+                    contentHash = Md5Key.ToHex(Md5Key.Of(content));
+                }
+                else
+                {
+                    contentHash = AddFile(zip, QarZipPath(relative), Full(plan, relative), buffer);
+                }
                 meta.ModQarEntries.Add(new MakeBiteQarEntry
                 {
                     FilePath = qarPath,
                     Compressed = relative.EndsWith(".fpk", StringComparison.Ordinal) || relative.EndsWith(".fpkd", StringComparison.Ordinal),
-                    ContentHash = Md5Key.ToHex(Md5Key.Of(content)),
+                    ContentHash = contentHash,
                     Hash = FoxPath.NameToHash(qarPath),
                 });
             }
@@ -335,24 +354,40 @@ public static class ModBuilder
                 ulong hash = FoxPath.NameToHash(FoxPath.ToQarPath(relative));
                 string hexName = hash.ToString("x") + ".dat";
                 string zipPath = VideoZipPath(relative);
-                byte[] content = File.ReadAllBytes(Full(plan, relative));
-                Add(zip, zipPath, content);
+                string contentHash = AddFile(zip, zipPath, Full(plan, relative), buffer);
                 meta.ModWmvEntries.Add(new MakeBiteWmvEntry { Hash = hash });
-                meta.ModFileEntries.Add(new MakeBiteFileEntry { FilePath = "/master/" + hexName, ContentHash = Md5Key.ToHex(Md5Key.Of(content)) });
+                meta.ModFileEntries.Add(new MakeBiteFileEntry { FilePath = "/master/" + hexName, ContentHash = contentHash });
             }
 
             foreach (string relative in plan.GameDirFiles)
             {
-                byte[] content = File.ReadAllBytes(Full(plan, relative));
-                Add(zip, relative, content);
+                string contentHash = AddFile(zip, relative, Full(plan, relative), buffer);
                 string filePath = FoxPath.ToQarPath(relative);
                 if (filePath.StartsWith("/" + ExternalDirName, StringComparison.Ordinal))
                     filePath = filePath[(ExternalDirName.Length + 1)..];
-                meta.ModFileEntries.Add(new MakeBiteFileEntry { FilePath = filePath, ContentHash = Md5Key.ToHex(Md5Key.Of(content)) });
+                meta.ModFileEntries.Add(new MakeBiteFileEntry { FilePath = filePath, ContentHash = contentHash });
             }
 
             Add(zip, "metadata.xml", meta.ToXml());
         }
+    }
+
+    private static (List<MakeBiteFpkEntry> Entries, byte[] Bytes) BuildPack(ModBuildPlan.Pack pack)
+    {
+        string fpkFile = FoxPath.ToQarPath(pack.RelativePath);
+        var entries = new List<MakeBiteFpkEntry>(pack.Files.Count);
+        var data = new Dictionary<string, ReadOnlyMemory<byte>>(pack.Files.Count, StringComparer.Ordinal);
+        foreach ((string inFpk, string? source, ReadOnlyMemory<byte>? bytes) in pack.Files)
+        {
+            ReadOnlyMemory<byte> content = bytes ?? File.ReadAllBytes(source!);
+            data[inFpk] = content;
+            entries.Add(new MakeBiteFpkEntry { FilePath = inFpk, FpkFile = fpkFile, ContentHash = Md5Key.ToHex(Md5Key.Of(content.Span)) });
+        }
+        // GzsLib.WriteFpkArchive: sorted, no references
+        var archive = new FpkArchive { IsFpkd = pack.Fpkd };
+        foreach (string name in FpkLayout.SortFpkFiles(pack.Fpkd, data.Keys.ToList()))
+            archive.Entries.Add(new FpkEntry { Name = name, Data = data[name], Md5 = [] });
+        return (entries, archive.Write());
     }
 
     /// <summary>Path in the .mgsv of a QAR file.</summary>
@@ -373,6 +408,21 @@ public static class ModBuilder
         ZipArchiveEntry entry = zip.CreateEntry(path.Replace('\\', '/'), CompressionLevel.Optimal);
         using Stream stream = entry.Open();
         stream.Write(content);
+    }
+
+    private static string AddFile(ZipArchive zip, string zipPath, string sourcePath, byte[] buffer)
+    {
+        using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+        ZipArchiveEntry entry = zip.CreateEntry(zipPath.Replace('\\', '/'), CompressionLevel.Optimal);
+        using FileStream input = new(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+        using Stream output = entry.Open();
+        int read;
+        while ((read = input.Read(buffer)) > 0)
+        {
+            md5.AppendData(buffer, 0, read);
+            output.Write(buffer, 0, read);
+        }
+        return Convert.ToHexString(md5.GetHashAndReset());
     }
 
     private static void AtomicWrite(string path, byte[] content)

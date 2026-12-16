@@ -82,47 +82,82 @@ public static class ModSources
             return (mods, errors);
         // folders that cannot be read (junctions in Documents, permissions) are skipped instead of failing the whole scan
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System };
-        foreach (string file in Directory.EnumerateFiles(folder, "*", options).Where(IsModFile).Order(StringComparer.OrdinalIgnoreCase))
+        List<string> files = Directory.EnumerateFiles(folder, "*", options).Where(IsModFile).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        var results = new (List<ModSource>? Sources, ModSourceError? Error, bool Cacheable, long Size, DateTime Modified)[files.Count];
+        var misses = new List<(int Index, string File, long Size, DateTime Modified)>();
+
+        lock (Gate)
         {
-            var info = new FileInfo(file);
-            long size;
-            DateTime modified;
-            try
+            for (int i = 0; i < files.Count; i++)
             {
-                size = info.Length;
-                modified = info.LastWriteTimeUtc;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                continue; // deleted or moved while the folder was read
-            }
-            (long Size, DateTime Modified, List<ModSource>? Sources, string? Error) cached;
-            lock (Gate)
-                Cache.TryGetValue(file, out cached);
-            if (cached.Size != size || cached.Modified != modified)
-            {
+                string file = files[i];
+                var info = new FileInfo(file);
+                long size;
+                DateTime modified;
                 try
                 {
-                    cached = (size, modified, Read(file), null);
+                    size = info.Length;
+                    modified = info.LastWriteTimeUtc;
                 }
-                // sharing or lock violation (Windows 32/33, EWOULDBLOCK elsewhere): not cached, tried again
-                catch (IOException e) when ((e.HResult & 0xFFFF) is 32 or 33 || (!OperatingSystem.IsWindows() && e.HResult == 11))
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
-                    errors.Add(new ModSourceError(file, e.Message, InUse: true));
-                    continue;
+                    continue; // deleted or moved while the folder was read
                 }
-                catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or System.Xml.XmlException or InvalidOperationException
-                                              or NotSupportedException or OutOfMemoryException)
+                if (Cache.TryGetValue(file, out var cached) && cached.Size == size && cached.Modified == modified)
                 {
-                    cached = (size, modified, null, e.InnerException?.Message ?? e.Message);
+                    results[i] = cached.Sources != null
+                        ? (cached.Sources, null, false, size, modified)
+                        : (null, new ModSourceError(file, cached.Error ?? "unreadable"), false, size, modified);
                 }
-                lock (Gate)
-                    Cache[file] = cached;
+                else
+                {
+                    misses.Add((i, file, size, modified));
+                }
             }
-            if (cached.Sources != null)
-                mods.AddRange(cached.Sources);
-            else
-                errors.Add(new ModSourceError(file, cached.Error ?? "unreadable"));
+        }
+
+        void ReadMiss((int Index, string File, long Size, DateTime Modified) miss)
+        {
+            try
+            {
+                results[miss.Index] = (Read(miss.File), null, true, miss.Size, miss.Modified);
+            }
+            // sharing or lock violation (Windows 32/33, EWOULDBLOCK elsewhere): not cached, tried again
+            catch (IOException e) when ((e.HResult & 0xFFFF) is 32 or 33 || (!OperatingSystem.IsWindows() && e.HResult == 11))
+            {
+                results[miss.Index] = (null, new ModSourceError(miss.File, e.Message, InUse: true), false, miss.Size, miss.Modified);
+            }
+            catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or System.Xml.XmlException or InvalidOperationException
+                                          or NotSupportedException or OutOfMemoryException)
+            {
+                results[miss.Index] = (null, new ModSourceError(miss.File, e.InnerException?.Message ?? e.Message), true, miss.Size, miss.Modified);
+            }
+        }
+
+        if (misses.Count == 1)
+            ReadMiss(misses[0]);
+        else if (misses.Count > 1)
+            Parallel.ForEach(misses, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 4) }, ReadMiss);
+
+        if (misses.Count > 0)
+        {
+            lock (Gate)
+            {
+                foreach (var miss in misses)
+                {
+                    var result = results[miss.Index];
+                    if (result.Cacheable)
+                        Cache[miss.File] = (result.Size, result.Modified, result.Sources, result.Error?.Message);
+                }
+            }
+        }
+
+        for (int i = 0; i < results.Length; i++)
+        {
+            if (results[i].Sources is { } found)
+                mods.AddRange(found);
+            else if (results[i].Error is { } error)
+                errors.Add(error);
         }
         return (mods, errors);
     }
@@ -134,10 +169,18 @@ public static class ModSources
             return source.FilePath;
         Directory.CreateDirectory(tempDir);
         string target = Path.Combine(tempDir, Path.GetFileName(source.InnerEntry));
+        ExtractTo(source, target);
+        return target;
+    }
+
+    /// <summary>Extracts a .mgsv entry from its enclosing .zip directly to targetPath.</summary>
+    public static void ExtractTo(ModSource source, string targetPath)
+    {
+        if (source.InnerEntry == null)
+            throw new InvalidOperationException($"{source.FilePath} is not inside a .zip");
         using ZipArchive zip = ZipFile.Open(source.FilePath, ZipArchiveMode.Read, MgsvPackage.EntryNames);
         ZipArchiveEntry entry = zip.GetEntry(source.InnerEntry) ?? throw new FileNotFoundException($"{source.InnerEntry} is no longer in {source.FilePath}");
-        entry.ExtractToFile(target, overwrite: true);
-        return target;
+        entry.ExtractToFile(targetPath, overwrite: true);
     }
 
     // small packages are read in memory; large ones go through a temporary file that deletes itself when closed

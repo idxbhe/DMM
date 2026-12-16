@@ -195,4 +195,33 @@ public static class QarTests
         Assert.True(result.FileMd5.HasValue, "expected on-the-fly FileMd5 for exact layout");
         Assert.Equal(Md5Key.OfFile(output), result.FileMd5!.Value, "FileMd5 matches file on disk");
     }
+
+    [Test]
+    public static void UnsortedSectionTablePreservesEntryOrder()
+    {
+        using var temp = new TempDir();
+        string path = temp.File("unsorted.dat");
+        File.Copy(Fixture("gzs_plain.dat"), path);
+        byte[] fileBytes = File.ReadAllBytes(path);
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(fileBytes.AsSpan(8)) ^ QarCipher.Mask2;
+        Assert.True(count >= 3, "fixture has multiple entries");
+
+        // swap first and last section table entries while keeping payloads at their original offsets
+        Span<byte> sections = fileBytes.AsSpan(QarCipher.HeaderSize, (int)(8 * count));
+        QarCipher.CryptSections(sections);
+        ulong first = BinaryPrimitives.ReadUInt64LittleEndian(sections);
+        ulong last = BinaryPrimitives.ReadUInt64LittleEndian(sections.Slice((int)((count - 1) * 8)));
+        BinaryPrimitives.WriteUInt64LittleEndian(sections, last);
+        BinaryPrimitives.WriteUInt64LittleEndian(sections.Slice((int)((count - 1) * 8)), first);
+        QarCipher.CryptSections(sections);
+        File.WriteAllBytes(path, fileBytes);
+
+        using QarArchive original = QarArchive.Open(Fixture("gzs_plain.dat"));
+        using QarArchive unsorted = QarArchive.Open(path);
+        Assert.Equal(original.Entries.Count, unsorted.Entries.Count, "count");
+        Assert.Equal(original.Entries[^1].Hash, unsorted.Entries[0].Hash, "first entry is original last");
+        Assert.Equal(original.Entries[0].Hash, unsorted.Entries[^1].Hash, "last entry is original first");
+        Assert.Bytes(original.ReadContent(original.Entries[^1]), unsorted.ReadContent(unsorted.Entries[0]), "swapped content 0");
+        Assert.Bytes(original.ReadContent(original.Entries[0]), unsorted.ReadContent(unsorted.Entries[^1]), "swapped content last");
+    }
 }

@@ -7,6 +7,10 @@ public sealed class FpkDictionary
 
     public static readonly FpkDictionary Empty = new();
 
+    private FpkDictionary(int capacity) => namesByMd5 = new(capacity);
+
+    private FpkDictionary() { }
+
     public static FpkDictionary Load(string path)
     {
         using var reader = new StreamReader(path);
@@ -15,7 +19,7 @@ public sealed class FpkDictionary
 
     public static FpkDictionary Load(TextReader reader)
     {
-        var dictionary = new FpkDictionary();
+        var dictionary = new FpkDictionary(2048);
         while (reader.ReadLine() is { } line)
             dictionary.namesByMd5.TryAdd(Md5Key.Of(AnsiText.GetBytes(line)), line);
         return dictionary;

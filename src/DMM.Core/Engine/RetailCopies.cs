@@ -67,18 +67,24 @@ public static class RetailCopies
     {
         string[] sources = [layout.ZeroPath, layout.OnePath, layout.Chunk0Path];
         string[] targets = Paths(layout);
+        var actions = new Action[sources.Length];
         for (int i = 0; i < sources.Length; i++)
         {
-            if (retail[i].Matches(targets[i]))
-                continue;
-            if (File.Exists(targets[i]))
-                Log.Warn($"[Retail] {Path.GetFileName(targets[i])} wasn't the retail file, so it was replaced");
-            string temp = GameLayout.BuildPath(targets[i]);
-            AtomicFile.CopyDurable(sources[i], temp);
-            if (File.Exists(targets[i]))
-                File.SetAttributes(targets[i], FileAttributes.Normal); // a read-only SnakeBite .original
-            File.Move(temp, targets[i], overwrite: true);
+            int index = i;
+            actions[i] = () =>
+            {
+                if (retail[index].Matches(targets[index]))
+                    return;
+                if (File.Exists(targets[index]))
+                    Log.Warn($"[Retail] {Path.GetFileName(targets[index])} wasn't the retail file, so it was replaced");
+                string temp = GameLayout.BuildPath(targets[index]);
+                AtomicFile.CopyDurable(sources[index], temp);
+                if (File.Exists(targets[index]))
+                    File.SetAttributes(targets[index], FileAttributes.Normal); // a read-only SnakeBite .original
+                File.Move(temp, targets[index], overwrite: true);
+            };
         }
+        Applier.RunParallel(actions);
         Log.Info("[Retail] Retail copies made: 00.dat.original, 01.dat.original, chunk0.dat.original");
     }
 
@@ -87,12 +93,16 @@ public static class RetailCopies
     {
         string[] targets = [layout.ZeroPath, layout.OnePath, layout.Chunk0Path];
         string[] copies = Paths(layout);
+        string[] builds = targets.Select(GameLayout.BuildPath).ToArray();
+        var actions = new Action[targets.Length];
         for (int i = 0; i < targets.Length; i++)
         {
-            string build = GameLayout.BuildPath(targets[i]);
-            AtomicFile.CopyDurable(copies[i], build);
-            journal.Replace(build, targets[i]);
+            int index = i;
+            actions[i] = () => AtomicFile.CopyDurable(copies[index], builds[index]);
         }
+        Applier.RunParallel(actions);
+        for (int i = 0; i < targets.Length; i++)
+            journal.Replace(builds[i], targets[i]);
         journal.Delete(layout.Chunk7Path);
         journal.Delete(layout.Texture7Path);
     }

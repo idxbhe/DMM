@@ -53,7 +53,7 @@ internal sealed class LogView : ListBox
         return rows;
     }
 
-    private int Pad => Theme.Scale(this, 8);
+    private int Pad => Theme.Scale(this, Theme.Compact ? 5 : 8);
     private int TimeWidth => TextRenderer.MeasureText("00:00:00", Theme.Small, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.Scale(this, 14);
     private int TagWidth => Theme.Scale(this, 92);
     private int TextLeft => Pad + TimeWidth + TagWidth;

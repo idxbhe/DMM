@@ -74,7 +74,10 @@ public static class Setup
             {
                 string name = dictionary.GzsName(entry.Hash);
                 bool compress = FpkLayout.LastExtension(name) is "fpk" or "fpkd";
-                var item = new QarWriteItem(entry.Hash, name, new DecodedQarSource(zero, entry, compress));
+                QarSource source = entry.Compressed == compress && !zero.IsKeyedLua(entry)
+                    ? new RawQarSource(zero, entry)
+                    : new DecodedQarSource(zero, entry, compress);
+                var item = new QarWriteItem(entry.Hash, name, source);
                 if (name.EndsWith("_unknown", StringComparison.Ordinal))
                     unknown++;
                 else if (FoxPath.NameToHash(name) != entry.Hash)

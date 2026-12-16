@@ -26,6 +26,8 @@ public sealed class AppConfig
     public bool KeepStatusText { get; set; }
     /// <summary>List mods by their file name instead of the name the author gave them.</summary>
     public bool ShowFileNames { get; set; }
+    /// <summary>Use tighter spacing and single-line mod rows to fit more on screen.</summary>
+    public bool Compact { get; set; }
     /// <summary>Load order page sort: "order", "name" or "date".</summary>
     public string OrderSort { get; set; } = "order";
     public bool OrderSortDescending { get; set; }

@@ -10,6 +10,7 @@ internal enum Tone { Neutral, Accent, Good, Warning, Bad }
 internal static partial class Theme
 {
     public static bool Dark => Application.IsDarkModeEnabled;
+    public static bool Compact { get; private set; }
 
     // surfaces, from the outermost in
     public static Color Rail => Dark ? Rgb(0x17, 0x18, 0x1B) : Rgb(0xEC, 0xEE, 0xF2);
@@ -138,7 +139,7 @@ internal static partial class Theme
     public static int DrawPill(Graphics g, Control owner, string text, Tone tone, int right, int centerY)
     {
         Size size = TextRenderer.MeasureText(g, text, Small, Size.Empty, TextFormatFlags.NoPadding);
-        int padX = Scale(owner, 8), height = size.Height + Scale(owner, 6);
+        int padX = Scale(owner, Compact ? 6 : 8), height = size.Height + Scale(owner, Compact ? 4 : 6);
         var r = new Rectangle(right - size.Width - padX * 2, centerY - height / 2, size.Width + padX * 2, height);
         FillRounded(g, Tint(tone), r, height / 2f);
         TextRenderer.DrawText(g, text, Small, r, Fore(tone), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
@@ -190,9 +191,10 @@ internal static partial class Theme
     /// Inter by default; Atkinson Hyperlegible Next 5% larger to sit level with Inter (matching x-height
     /// exactly, 10%, looked too big). The previous window's fonts are not disposed: a handful leak per switch.
     /// </summary>
-    public static void UseFonts(bool readable)
+    public static void UseFonts(bool readable, bool compact = false)
     {
-        float k = readable ? 1.05f : 1f;
+        Compact = compact;
+        float k = (readable ? 1.05f : 1f) * (compact ? 0.94f : 1f);
         FontFamily ui = Family(readable ? "Atkinson Hyperlegible Next" : "Inter", SegoeText);
         FontFamily display = readable ? ui : Family("Inter Display", SegoeDisplay);
         // mod names, the open page and primary buttons; Segoe falls back to bold

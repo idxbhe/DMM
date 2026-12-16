@@ -403,7 +403,7 @@ public sealed class ModLibrary(string libraryDir)
     {
         // a .mgsv inside a .zip goes into the mods folder as a file of its own, read from there like any other; DMM's own
         // folder keeps a copy only when the mods folder cannot take it
-        if (source.InnerEntry != null && IntoModsFolder(source, tempDir) is ({ } extracted, bool created))
+        if (source.InnerEntry != null && IntoModsFolder(source) is ({ } extracted, bool created))
         {
             try
             {
@@ -436,41 +436,40 @@ public sealed class ModLibrary(string libraryDir)
 
     // the same file already there (added before) is used as it is; another file under that name gets a numbered name.
     // Created is false when that file was already there.
-    private (string Path, bool Created)? IntoModsFolder(ModSource source, string tempDir)
+    private (string Path, bool Created)? IntoModsFolder(ModSource source)
     {
         if (ModsFolder is not { } folder)
             return null;
         string? part = null;
-        string temp = ModSources.Materialize(source, tempDir);
         try
         {
             Directory.CreateDirectory(folder);
             string name = Path.GetFileName(source.InnerEntry!);
+            // extracted directly under a .part name the scan skips, avoiding a cross-drive copy and preventing the watcher from reading half a file
+            part = Path.Combine(folder, $"{name}.{Guid.NewGuid():N}.part");
+            ModSources.ExtractTo(source, part);
             string target = Path.Combine(folder, name);
-            long tempLength = new FileInfo(temp).Length;
-            UInt128? tempMd5 = null;
+            long partLength = new FileInfo(part).Length;
+            UInt128? partMd5 = null;
             for (int n = 2; File.Exists(target); n++)
             {
-                if (new FileInfo(target).Length == tempLength && Md5Key.OfFile(target) == (tempMd5 ??= Md5Key.OfFile(temp)))
+                if (new FileInfo(target).Length == partLength && Md5Key.OfFile(target) == (partMd5 ??= Md5Key.OfFile(part)))
                     return (Path.GetFullPath(target), false);
                 target = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
             }
-            // moved in under a name the scan skips, then renamed, so the folder watcher never reads half a file
-            part = target + ".part";
-            File.Move(temp, part, overwrite: true);
             File.Move(part, target);
+            part = null;
             return (Path.GetFullPath(target), true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            try { if (part != null && File.Exists(part)) File.Delete(part); } catch (Exception again) when (again is IOException or UnauthorizedAccessException) { }
             Log.Warn($"[Library] Couldn't put {Path.GetFileName(source.InnerEntry!)} in the Mods folder, so DMM keeps its own copy ({e.Message})");
             return null;
         }
         finally
         {
-            if (File.Exists(temp))
-                File.Delete(temp);
+            if (part != null && File.Exists(part))
+                try { File.Delete(part); } catch (Exception again) when (again is IOException or UnauthorizedAccessException) { }
         }
     }
 

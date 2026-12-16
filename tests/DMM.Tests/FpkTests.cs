@@ -57,7 +57,7 @@ public static class FpkTests
             FpkEntry entry = crafted.Entries[i];
             Assert.Equal(c[0], entry.Name, $"entry {i} name");
             Assert.Equal(c[1], Convert.ToHexString(entry.Md5), $"entry {i} md5");
-            Assert.Bytes(File.ReadAllBytes(Fixture($"crafted_expected/{i:d4}")), entry.Data, $"entry {i} data");
+            Assert.Bytes(File.ReadAllBytes(Fixture($"crafted_expected/{i:d4}")), entry.Data.Span, $"entry {i} data");
         }
         Assert.Equal(File.ReadAllLines(Fixture("crafted_expected/refs.txt"))[0], crafted.References.Single(), "reference");
         Assert.True(crafted.Entries[3].EncryptedName != null, "unresolved name keeps its encrypted bytes");
@@ -76,7 +76,7 @@ public static class FpkTests
     [Test]
     public static void MergeFollowsSnakeBite()
     {
-        static FpkEntry E(string name, byte b) => new() { Name = name, Data = [b], Md5 = [] };
+        static FpkEntry E(string name, byte b) => new() { Name = name, Data = new[] { b }, Md5 = [] };
         var vanilla = new FpkArchive
         {
             References = ["/Assets/tpp/pack/ref.fpk"],
@@ -92,8 +92,8 @@ public static class FpkTests
         // union keeps both b.fmdl and B.fmdl as names; both read the mod's file, as the case-insensitive _build folder does
         Assert.Equal(@"Assets\tpp\a.ftex|Assets\tpp\B.fmdl|Assets\tpp\b.fmdl|Assets\tpp\new.fmdl|Assets\tpp\c.geom",
             string.Join("|", merged.Entries.Select(e => e.Name)), "order");
-        Assert.Equal((byte)9, merged.Entries[1].Data[0], "B.fmdl data");
-        Assert.Equal((byte)9, merged.Entries[2].Data[0], "b.fmdl data");
+        Assert.Equal((byte)9, merged.Entries[1].Data.Span[0], "B.fmdl data");
+        Assert.Equal((byte)9, merged.Entries[2].Data.Span[0], "b.fmdl data");
         Assert.Equal("/Assets/tpp/pack/ref.fpk", merged.References.Single(), "references from the existing pack");
         Assert.Equal(@"Assets\tpp\x.unknownext", FpkMerge.DroppedNames(vanilla, mod, false).Single(), "dropped");
     }

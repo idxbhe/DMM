@@ -219,33 +219,56 @@ public sealed class DmmManager : IDisposable
         ManagerState state = RequireState();
         var results = new List<AddModResult>();
         Version gameVersion = Layout.GameVersion();
-        foreach (ModSource source in sources)
+        bool failed = false;
+        try
         {
-            string? same = sameBuildOnly ? Mod(ModLibrary.MakeId(source.Metadata.Name))?.Manifest.PackageMd5 : null;
-            AddModResult result = Library.Add(source, gameVersion, Path.Combine(Layout.StagingDir, "incoming"), QarDictionary.Value, same);
-            loaded[result.Mod.Id] = result.Mod;
-            LibraryModRef? existing = state.Mods.FirstOrDefault(m => m.Id == result.Mod.Id);
-            if (existing == null)
-                state.Mods.Add(existing = new LibraryModRef { Id = result.Mod.Id, Enabled = true });
-            existing.Name = result.Mod.Metadata.Name;
-            existing.Version = result.Mod.Metadata.Version;
-            // a .mgsv taken out of a .zip is read from its own file now, so that is the file named (and asked for if it goes)
-            bool fromOwnFile = source.InnerEntry != null && Path.IsPathRooted(result.Mod.Manifest.PackagePath ?? "");
-            existing.SourceFileName = fromOwnFile ? Path.GetFileName(result.Mod.PackageFile!) : source.DisplayFile;
-            Log.Info($"[Library] {(result.Replaced ? "Updated" : "Added")} {existing.Name} {existing.Version} from {source.FilePath}{(source.InnerEntry != null ? " > " + source.InnerEntry : "")}");
-            foreach (string warning in result.Warnings)
-                Log.Warn($"[Library] {existing.Name}: {warning}");
-            // a .mgsv inside a .zip cannot be read in place quickly: it is taken out into the Mods folder, or kept in D-Mod when that fails
-            if (fromOwnFile && result.TakenOutOfZip)
-                Log.Warn($"[Library] {existing.Name}: took {Path.GetFileName(result.Mod.PackageFile)} out of {Path.GetFileName(source.FilePath)} and put it in the Mods folder. " +
-                         "The .zip is still there. Once you've added everything you want from it, you can delete it.");
-            else if (fromOwnFile)
-                Log.Info($"[Library] {existing.Name}: reading {Path.GetFileName(result.Mod.PackageFile)} from the Mods folder, taken out of {Path.GetFileName(source.FilePath)} before");
-            else if (source.InnerEntry != null)
-                Log.Warn($"[Library] {existing.Name} came in a .zip, so DMM keeps a copy of its .mgsv in the game's D-Mod folder. " +
-                         $"To save the space, take {Path.GetFileName(source.InnerEntry)} out of the .zip, put it in the Mods folder and add that instead.");
-            results.Add(result);
-            StateStore.Save(Layout.StateFile, state);
+            foreach (ModSource source in sources)
+            {
+                string? same = sameBuildOnly ? Mod(ModLibrary.MakeId(source.Metadata.Name))?.Manifest.PackageMd5 : null;
+                AddModResult result = Library.Add(source, gameVersion, Path.Combine(Layout.StagingDir, "incoming"), QarDictionary.Value, same);
+                loaded[result.Mod.Id] = result.Mod;
+                LibraryModRef? existing = state.Mods.FirstOrDefault(m => m.Id == result.Mod.Id);
+                if (existing == null)
+                    state.Mods.Add(existing = new LibraryModRef { Id = result.Mod.Id, Enabled = true });
+                existing.Name = result.Mod.Metadata.Name;
+                existing.Version = result.Mod.Metadata.Version;
+                // a .mgsv taken out of a .zip is read from its own file now, so that is the file named (and asked for if it goes)
+                bool fromOwnFile = source.InnerEntry != null && Path.IsPathRooted(result.Mod.Manifest.PackagePath ?? "");
+                existing.SourceFileName = fromOwnFile ? Path.GetFileName(result.Mod.PackageFile!) : source.DisplayFile;
+                Log.Info($"[Library] {(result.Replaced ? "Updated" : "Added")} {existing.Name} {existing.Version} from {source.FilePath}{(source.InnerEntry != null ? " > " + source.InnerEntry : "")}");
+                foreach (string warning in result.Warnings)
+                    Log.Warn($"[Library] {existing.Name}: {warning}");
+                // a .mgsv inside a .zip cannot be read in place quickly: it is taken out into the Mods folder, or kept in D-Mod when that fails
+                if (fromOwnFile && result.TakenOutOfZip)
+                    Log.Warn($"[Library] {existing.Name}: took {Path.GetFileName(result.Mod.PackageFile)} out of {Path.GetFileName(source.FilePath)} and put it in the Mods folder. " +
+                             "The .zip is still there. Once you've added everything you want from it, you can delete it.");
+                else if (fromOwnFile)
+                    Log.Info($"[Library] {existing.Name}: reading {Path.GetFileName(result.Mod.PackageFile)} from the Mods folder, taken out of {Path.GetFileName(source.FilePath)} before");
+                else if (source.InnerEntry != null)
+                    Log.Warn($"[Library] {existing.Name} came in a .zip, so DMM keeps a copy of its .mgsv in the game's D-Mod folder. " +
+                             $"To save the space, take {Path.GetFileName(source.InnerEntry)} out of the .zip, put it in the Mods folder and add that instead.");
+                results.Add(result);
+            }
+        }
+        catch
+        {
+            failed = true;
+            throw;
+        }
+        finally
+        {
+            if (results.Count > 0)
+            {
+                if (!failed)
+                {
+                    StateStore.Save(Layout.StateFile, state);
+                }
+                else
+                {
+                    try { StateStore.Save(Layout.StateFile, state); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Warn($"[Library] Couldn't save state after adding {results.Count} mod(s) ({e.Message})"); }
+                }
+            }
         }
         return results;
     }

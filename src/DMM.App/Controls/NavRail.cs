@@ -42,11 +42,11 @@ internal sealed class NavRail : Control
         Navigate?.Invoke(key);
     }
 
-    private int ItemHeight => Theme.Scale(this, 38);
-    private int Side => Theme.Scale(this, 10);
-    private int LogoTop => Theme.Scale(this, 48);
-    private int LogoHeight => Theme.Scale(this, 96);
-    private int TopItems => LogoTop + LogoHeight + Theme.Scale(this, 18);
+    private int ItemHeight => Theme.Scale(this, Theme.Compact ? 32 : 38);
+    private int Side => Theme.Scale(this, Theme.Compact ? 8 : 10);
+    private int LogoTop => Theme.Scale(this, Theme.Compact ? 38 : 48);
+    private int LogoHeight => Theme.Scale(this, Theme.Compact ? 72 : 96);
+    private int TopItems => LogoTop + LogoHeight + Theme.Scale(this, Theme.Compact ? 12 : 18);
 
     // white artwork with transparency, drawn in the theme's text colour
     private static readonly Image? Logo = typeof(NavRail).Assembly.GetManifestResourceStream("logo.png") is { } stream ? Image.FromStream(stream) : null;

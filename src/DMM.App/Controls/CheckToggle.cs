@@ -39,7 +39,7 @@ internal sealed class CheckToggle : Control
     private int Box => Theme.Scale(this, 16);
     private int Gap => Theme.Scale(this, 8);
 
-    public override Size GetPreferredSize(Size proposedSize) => new(FullWidth, Theme.Scale(this, 32));
+    public override Size GetPreferredSize(Size proposedSize) => new(FullWidth, Theme.Scale(this, Theme.Compact ? 28 : 32));
 
     protected override void OnTextChanged(EventArgs e)
     {

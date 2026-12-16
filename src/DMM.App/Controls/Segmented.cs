@@ -42,7 +42,7 @@ internal sealed class Segmented : Control
     }
 
     // each segment as wide as its own label (arrow room included), so a long label does not widen the short ones
-    private int SegmentWidth(int i) => TextRenderer.MeasureText(ShowDirection ? labels[i] + " \u2193" : labels[i], Theme.Strong, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.Scale(this, 22);
+    private int SegmentWidth(int i) => TextRenderer.MeasureText(ShowDirection ? labels[i] + " \u2193" : labels[i], Theme.Strong, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.Scale(this, Theme.Compact ? 16 : 22);
 
     private int SegmentLeft(int i) => Enumerable.Range(0, i).Sum(SegmentWidth);
 
@@ -54,7 +54,7 @@ internal sealed class Segmented : Control
         return labels.Length - 1;
     }
 
-    public override Size GetPreferredSize(Size proposedSize) => new(SegmentLeft(labels.Length), Theme.Scale(this, 32));
+    public override Size GetPreferredSize(Size proposedSize) => new(SegmentLeft(labels.Length), Theme.Scale(this, Theme.Compact ? 28 : 32));
 
     // the size from the constructor is measured before the control knows its screen
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Size = GetPreferredSize(Size.Empty); }

@@ -23,6 +23,7 @@ internal sealed partial class MainForm
         "Lists mods by their file name instead of the name the mod's author gave it, on the Load order and Mods folder pages.", Theme.Body);
     private readonly ActionRow themeRow = new("Theme", "", Theme.Body);
     private readonly ActionRow fontRow = new("Font", "Readability uses Atkinson Hyperlegible Next, drawn so similar letters (I l 1, O 0) are easy to tell apart.", Theme.Body);
+    private readonly ActionRow densityRow = new("Layout", "Compact uses tighter spacing and single-line rows in the mod lists to fit more on screen.", Theme.Body);
     private readonly ActionRow fadeRow = new("Fade out status messages",
         "Messages at the bottom of the window, like \"Applied 3 mods\", fade away after 10 seconds.", Theme.Body);
     private readonly ActionRow aboutRow = new("", "", Theme.Body);
@@ -40,6 +41,7 @@ internal sealed partial class MainForm
     private readonly ToggleSwitch fileNamesSwitch = new("");
     private readonly Segmented themeChoice = new("Light", "Dark");
     private readonly Segmented fontChoice = new("Default", "Readability");
+    private readonly Segmented densityChoice = new("Comfortable", "Compact");
 
     private void BuildSettings()
     {
@@ -93,6 +95,10 @@ internal sealed partial class MainForm
         fontChoice.SelectedChanged += index => SetFont(index == 1 ? "readable" : "default");
         fontRow.SetActions(fontChoice);
 
+        densityChoice.SelectedIndex = config.Compact ? 1 : 0;
+        densityChoice.SelectedChanged += index => SetCompact(index == 1);
+        densityRow.SetActions(densityChoice);
+
         fadeSwitch.Checked = !config.KeepStatusText;
         fadeSwitch.CheckedChanged += (_, _) =>
         {
@@ -114,19 +120,20 @@ internal sealed partial class MainForm
             Section("Game", first: true), Group(gameFolderRow, dataRow),
             Section("Game files"), Group(setupRow, takeOverRow, restoreRow, finishRestoreRow),
             Section("Mods"), Group(modsFolderRow, autoInstallRow, fileNamesRow),
-            Section("Appearance"), Group(themeRow, fontRow, fadeRow),
+            Section("Appearance"), Group(themeRow, fontRow, densityRow, fadeRow),
             Section("About"), Group(aboutRow));
     }
 
     private WrapLabel Section(string text, bool first = false) =>
-        new(text.ToUpperInvariant(), Theme.Label, Theme.Muted) { Margin = new Padding(2, Theme.Scale(this, first ? 4 : 22), 0, Theme.Scale(this, 8)) };
+        new(text.ToUpperInvariant(), Theme.Label, Theme.Muted) { Margin = new Padding(2, Theme.Scale(this, first ? 4 : Theme.Compact ? 14 : 22), 0, Theme.Scale(this, Theme.Compact ? 6 : 8)) };
 
     private Card Group(params ActionRow[] rows)
     {
-        int pad = Theme.Scale(this, 18);
-        var stack = new StackPanel(scroll: false) { Dock = DockStyle.Fill, Padding = new Padding(pad, Theme.Scale(this, 14), pad, 0), BackColor = Theme.Surface };
+        int pad = Theme.Scale(this, Theme.Compact ? 14 : 18);
+        int gap = Theme.Scale(this, Theme.Compact ? 10 : 14);
+        var stack = new StackPanel(scroll: false) { Dock = DockStyle.Fill, Padding = new Padding(pad, gap, pad, 0), BackColor = Theme.Surface };
         foreach (ActionRow row in rows)
-            row.Margin = new Padding(0, 0, 0, Theme.Scale(this, 14));
+            row.Margin = new Padding(0, 0, 0, gap);
         stack.Add(rows);
         var card = new Card();
         card.Controls.Add(stack);
@@ -143,7 +150,7 @@ internal sealed partial class MainForm
         bool awaitingSteam = manager?.State?.AwaitingSteamVerify == true;
         bool managed = s is GameFilesState.Managed or GameFilesState.ChangedOutside && !awaitingSteam;
         chooseGameButton.Enabled = changeModsButton.Enabled = changeFolderButton.Enabled = !busy && !building;
-        themeChoice.Enabled = fontChoice.Enabled = !busy && !building;
+        themeChoice.Enabled = fontChoice.Enabled = densityChoice.Enabled = !busy && !building;
         setupButton.Enabled = idle && s is GameFilesState.Retail or GameFilesState.RetailWithState && !awaitingSteam;
         takeOverButton.Enabled = idle && s == GameFilesState.PreparedBySnakeBite;
         restoreButton.Enabled = idle && managed;
@@ -184,6 +191,18 @@ internal sealed partial class MainForm
         config.Font = font;
         SaveConfig();
         BeginInvoke(() => context.Rebuild(this)); // fonts are set when the window is built
+    }
+
+    private void SetCompact(bool compact)
+    {
+        if (config.Compact == compact || busy || building)
+        {
+            densityChoice.SelectedIndex = config.Compact ? 1 : 0;
+            return;
+        }
+        config.Compact = compact;
+        SaveConfig();
+        BeginInvoke(() => context.Rebuild(this));
     }
 
 }

@@ -28,13 +28,13 @@ internal sealed class Pivot : Control
         labels.AddRange(items);
         Font = Theme.Body;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        Height = Theme.Scale(this, 38);
+        Height = Theme.Scale(this, Theme.Compact ? 32 : 38);
     }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
-        Height = Theme.Scale(this, 38);
+        Height = Theme.Scale(this, Theme.Compact ? 32 : 38);
     }
 
     public void SetLabel(int index, string text)
@@ -45,7 +45,7 @@ internal sealed class Pivot : Control
         Invalidate();
     }
 
-    public override Size GetPreferredSize(Size proposedSize) => new(proposedSize.Width, Theme.Scale(this, 38));
+    public override Size GetPreferredSize(Size proposedSize) => new(proposedSize.Width, Theme.Scale(this, Theme.Compact ? 32 : 38));
 
     protected override void OnPaint(PaintEventArgs e)
     {

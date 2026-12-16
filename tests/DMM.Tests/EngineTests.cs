@@ -43,7 +43,7 @@ public static class EngineTests
     }
 
     private static Dictionary<string, byte> PackFiles(byte[] pack) =>
-        FpkArchive.Read(pack, FpkDictionary.Empty).Entries.ToDictionary(e => e.Name.Replace('\\', '/'), e => e.Data[0]);
+        FpkArchive.Read(pack, FpkDictionary.Empty).Entries.ToDictionary(e => e.Name.Replace('\\', '/'), e => e.Data.Span[0]);
 
     [Test]
     public static void SetupProducesSnakeBiteLayout()

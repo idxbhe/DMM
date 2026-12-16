@@ -3,7 +3,7 @@ namespace DMM.Core.Hashing;
 
 public sealed class QarDictionary
 {
-    private readonly Dictionary<ulong, string> pathsByHash = new();
+    private readonly Dictionary<ulong, string> pathsByHash = new(65536);
 
     public int Count => pathsByHash.Count;
 
