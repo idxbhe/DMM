@@ -1,6 +1,7 @@
 // Read-only QAR archive: index, raw entry bytes and decoded content
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 using DMM.Core.Hashing;
 
@@ -106,14 +107,16 @@ public sealed class QarArchive : IDisposable
     public bool Contains(ulong hash) => byHash.ContainsKey(hash);
 
     /// <summary>Copies the raw entry to a stream in chunks.</summary>
-    public void CopyRaw(QarEntryInfo entry, Stream output, byte[] buffer)
+    public void CopyRaw(QarEntryInfo entry, Stream output, byte[] buffer) => CopyRange(entry.Offset, entry.RawLength, output, buffer);
+
+    /// <summary>Copies a contiguous byte range from the archive to a stream in chunks.</summary>
+    public void CopyRange(long position, long remaining, Stream output, byte[] buffer, IncrementalHash? hash = null)
     {
-        long position = entry.Offset;
-        long remaining = entry.RawLength;
         while (remaining > 0)
         {
             int chunk = (int)Math.Min(buffer.Length, remaining);
             ReadExactly(buffer.AsSpan(0, chunk), position);
+            hash?.AppendData(buffer, 0, chunk);
             output.Write(buffer, 0, chunk);
             position += chunk;
             remaining -= chunk;

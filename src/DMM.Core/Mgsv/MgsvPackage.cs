@@ -33,18 +33,65 @@ public sealed class MgsvPackage : IDisposable
     private readonly Dictionary<string, ZipArchiveEntry> files;
 
     public string Path { get; }
+    public string RootPrefix { get; }
     public ModEntry Metadata { get; }
 
-    private MgsvPackage(string path, Stream stream, ZipArchive zip, ModEntry metadata, Dictionary<string, ZipArchiveEntry> files)
+    private MgsvPackage(string path, string rootPrefix, Stream stream, ZipArchive zip, ModEntry metadata, Dictionary<string, ZipArchiveEntry> files)
     {
         Path = path;
+        RootPrefix = rootPrefix;
         this.stream = stream;
         this.zip = zip;
         Metadata = metadata;
         this.files = files;
     }
 
-    public static MgsvPackage Open(string path) => Open(File.OpenRead(path), path);
+    public static MgsvPackage Open(string path) => Open(OpenStream(path), path);
+
+    private static FileStream OpenStream(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+
+    /// <summary>Opens a previously validated package for reading entries only, skipping size checks and metadata.xml parsing.</summary>
+    internal static MgsvPackage OpenForReading(string path, string rootPrefix, ModEntry metadata)
+    {
+        FileStream stream = OpenStream(path);
+        ZipArchive zip;
+        try
+        {
+            zip = OpenZip(stream);
+        }
+        catch (Exception e)
+        {
+            stream.Dispose();
+            if (e is not InvalidDataException)
+                throw;
+            throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is not a zip archive, or is damaged ({e.Message})");
+        }
+        try
+        {
+            var files = IndexEntries(zip, rootPrefix);
+            return new MgsvPackage(path, rootPrefix, stream, zip, metadata, files);
+        }
+        catch
+        {
+            zip.Dispose();
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    private static Dictionary<string, ZipArchiveEntry> IndexEntries(ZipArchive zip, string root)
+    {
+        var files = new Dictionary<string, ZipArchiveEntry>(zip.Entries.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (ZipArchiveEntry entry in zip.Entries)
+        {
+            string name = NormalizeName(entry.FullName);
+            if (name.Length == 0 || name.EndsWith('/') || !name.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                continue;
+            files[name[root.Length..]] = entry;
+        }
+        return files;
+    }
 
     /// <summary>Takes ownership of the stream, which must be seekable.</summary>
     public static MgsvPackage Open(Stream stream, string displayPath)
@@ -65,14 +112,7 @@ public sealed class MgsvPackage : IDisposable
         {
             CheckSizes(zip, stream.Length, displayPath);
             string root = FindRoot(zip) ?? throw new InvalidDataException($"{System.IO.Path.GetFileName(displayPath)} isn't a SnakeBite mod (it has no metadata.xml)");
-            var files = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
-            foreach (ZipArchiveEntry entry in zip.Entries)
-            {
-                string name = NormalizeName(entry.FullName);
-                if (name.Length == 0 || name.EndsWith('/') || !name.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                files[name[root.Length..]] = entry;
-            }
+            var files = IndexEntries(zip, root);
 
             ModEntry metadata;
             if (files["metadata.xml"].Length > 16 << 20)
@@ -81,7 +121,7 @@ public sealed class MgsvPackage : IDisposable
                 metadata = ModEntry.Parse(metadataStream);
             if (string.IsNullOrWhiteSpace(metadata.Name))
                 metadata.Name = System.IO.Path.GetFileNameWithoutExtension(displayPath); // SnakeBite installs these too; the file name stands in
-            return new MgsvPackage(displayPath, stream, zip, metadata, files);
+            return new MgsvPackage(displayPath, root, stream, zip, metadata, files);
         }
         catch
         {

@@ -54,6 +54,8 @@ public sealed class AppliedState
     public Dictionary<string, string> ModPackages { get; set; } = new(StringComparer.Ordinal);
     /// <summary>How each merged pack in 00.dat was made, by pack path.</summary>
     public Dictionary<string, Engine.PackRecord> Packs { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Size and last write time of base archives (by file name) when this apply ran, so unchanged ones need not be re-indexed.</summary>
+    public Dictionary<string, FileFingerprint>? BaseArchives { get; set; }
 }
 
 public sealed class ManagedFile

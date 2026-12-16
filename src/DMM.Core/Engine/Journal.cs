@@ -56,7 +56,7 @@ public sealed class Journal(GameLayout layout, string description)
     public void CommitState(ManagerState state) =>
         data.Ops.Add(new JournalOp { Kind = "state", Text = JsonSerializer.Serialize(state, StateJsonContext.Default.ManagerState) });
 
-    public void SyncSnakeBite() => data.Ops.Add(new JournalOp { Kind = "snakebite" });
+    public void SyncSnakeBite(string? datHash = null) => data.Ops.Add(new JournalOp { Kind = "snakebite", Text = datHash });
 
     public void Run()
     {
@@ -114,10 +114,16 @@ public sealed class Journal(GameLayout layout, string description)
                                       $"then start DMM again and it carries on from where it stopped. (Step {data.Next + 1} of {data.Ops.Count}, {op.Kind}: {e.Message})", e);
             }
             data.Next++;
-            Save(layout, data);
+            if (data.Next < data.Ops.Count && NeedsCheckpoint(op))
+                Save(layout, data);
         }
         File.Delete(layout.JournalFile);
     }
+
+    private static bool NeedsCheckpoint(JournalOp op) =>
+        op.Kind is "state" or "replace"
+        || (op.Kind == "place" && op.Backup != null)
+        || (op.Kind == "remove" && op.Restore != null);
 
     // Windows refuses to move a file over a read-only one
     private static void ClearReadOnly(string path)
@@ -204,7 +210,7 @@ public sealed class Journal(GameLayout layout, string description)
 
             case "snakebite":
                 // only keeps SnakeBite's records in line; a bad snakebite.xml must not stop the journal on every start
-                try { SnakeBiteSettings.SyncForDmm(layout.SnakeBiteSettings, layout.ZeroPath, layout.OnePath, layout.StateDir); }
+                try { SnakeBiteSettings.SyncForDmm(layout.SnakeBiteSettings, layout.ZeroPath, layout.OnePath, layout.StateDir, op.Text); }
                 catch (Exception e) when (e is System.Xml.XmlException or IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
                     Log.Warn($"[Journal] Couldn't update snakebite.xml ({e.Message})");

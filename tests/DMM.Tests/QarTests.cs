@@ -140,4 +140,59 @@ public static class QarTests
         File.WriteAllBytes(temp.File("t.dat"), bytes[..(bytes.Length / 2)]);
         Assert.Throws<InvalidDataException>(() => QarArchive.Open(temp.File("t.dat")).Dispose(), "truncated archive");
     }
+
+    [Test]
+    public static void CryptDataMatchesReferenceAndChunking()
+    {
+        uint[] dataKeys = [0xBB8ADEDB, 0x65229958, 0x08453206, 0x88121302, 0x4C344955, 0x2C02F10C, 0x4887F823, 0xF3818583];
+        static void Reference(Span<byte> data, uint hashLow, long startOffset, uint[] keys)
+        {
+            for (int i = 0; i < data.Length; i++)
+            {
+                long offset = startOffset + i;
+                int index = (int)(2 * ((hashLow + (offset - offset % 8) / 11) % 4));
+                int byteIndex = (int)(offset % 8);
+                uint key = byteIndex < 4 ? keys[index] : keys[index + 1];
+                data[i] ^= (byte)(key >> (8 * (byteIndex % 4)));
+            }
+        }
+
+        var random = new Random(7);
+        int[] lengths = [0, 1, 7, 8, 9, 15, 16, 31, 32, 87, 88, 89, 351, 352, 353, 1024, 1537];
+        long[] startOffsets = [0, 8, 16, 80, 88, 96, 344, 352, 1000, 1_000_000];
+        foreach (uint phase in new[] { 0u, 1u, 2u, 3u, 0xFFFFFFFCu, 0xFFFFFFFFu })
+        {
+            foreach (int length in lengths)
+            {
+                foreach (long start in startOffsets)
+                {
+                    byte[] expected = new byte[length];
+                    random.NextBytes(expected);
+                    byte[] actual = (byte[])expected.Clone();
+                    Reference(expected, phase, start, dataKeys);
+                    QarCipher.CryptData(actual, phase, start);
+                    Assert.Bytes(expected, actual, $"phase={phase} len={length} start={start}");
+                }
+            }
+        }
+    }
+
+    [Test]
+    public static void ExactLayoutReturnsMatchingFileMd5()
+    {
+        using var temp = new TempDir();
+        using QarArchive source = QarArchive.Open(Fixture("gzs_plain.dat"));
+        string diskFile = temp.File("extra.ftexs");
+        byte[] extra = new byte[4096 + 13];
+        new Random(11).NextBytes(extra);
+        File.WriteAllBytes(diskFile, extra);
+
+        var items = source.Entries.Select(e => new QarWriteItem(e.Hash, e.Hash.ToString("x16"), new RawQarSource(source, e))).ToList();
+        items.Add(new QarWriteItem(FoxPath.NameToHash("/Assets/x/extra.ftexs"), "extra.ftexs", FileQarSource.OnDisk(diskFile, false)));
+
+        string output = temp.File("out.dat");
+        QarWriteResult result = QarWriter.Write(output, source.Flags, items);
+        Assert.True(result.FileMd5.HasValue, "expected on-the-fly FileMd5 for exact layout");
+        Assert.Equal(Md5Key.OfFile(output), result.FileMd5!.Value, "FileMd5 matches file on disk");
+    }
 }

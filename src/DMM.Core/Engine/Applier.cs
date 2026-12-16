@@ -1,5 +1,6 @@
 // Applies enabled mods: plan, build, stage, promote via journal
 using System.Diagnostics;
+using System.Security.Cryptography;
 using DMM.Core.Fpk;
 using DMM.Core.Game;
 using DMM.Core.Hashing;
@@ -41,16 +42,20 @@ public static class Applier
         }
 
         bool trusted = CurrentFilesTrusted(layout, state, options.Force);
-        var baseArchives = new List<QarArchive>();
         var opened = new List<QarArchive>();
+        var openedGate = new object();
+        QarArchive? ownedChunk0 = null;
+        var baseArchives = new Lazy<IReadOnlyList<QarArchive>>(() => OpenBaseArchives(layout, opened, openedGate));
         try
         {
             step("Reading the game files");
-            QarArchive baselineZero = Track(opened, QarArchive.Open(layout.BaselineZero));
-            QarArchive baselineOne = Track(opened, QarArchive.Open(layout.BaselineOne));
-            QarArchive? currentZero = trusted ? Track(opened, QarArchive.Open(layout.ZeroPath)) : null;
-            QarArchive? currentOne = trusted ? Track(opened, QarArchive.Open(layout.OnePath)) : null;
-            baseArchives.AddRange(OpenBaseArchives(layout, opened));
+            QarArchive baselineZero = null!, baselineOne = null!;
+            QarArchive? currentZero = null, currentOne = null;
+            RunParallel(
+                () => baselineZero = Track(opened, openedGate, QarArchive.Open(layout.BaselineZero)),
+                () => baselineOne = Track(opened, openedGate, QarArchive.Open(layout.BaselineOne)),
+                () => { if (trusted) currentZero = Track(opened, openedGate, QarArchive.Open(layout.ZeroPath)); },
+                () => { if (trusted) currentOne = Track(opened, openedGate, QarArchive.Open(layout.OnePath)); });
             Log.Info($"[Apply] Archives indexed at {timer.ElapsedMilliseconds} ms");
 
             var inputs = new PlanInputs
@@ -60,6 +65,7 @@ public static class Applier
                 BaselineOne = baselineOne,
                 BaseFoxfs = File.ReadAllBytes(layout.BaselineFoxfs),
                 BaseArchives = baseArchives,
+                BaseArchivesUnchanged = trusted && BaseArchivesMatch(layout, state.Applied?.BaseArchives),
                 CurrentZero = currentZero,
                 CurrentOne = currentOne,
                 PreviousPacks = trusted && state.Applied != null ? state.Applied.Packs : new Dictionary<string, PackRecord>(),
@@ -76,50 +82,97 @@ public static class Applier
             string zeroOut = GameLayout.BuildPath(layout.ZeroPath);
             string oneOut = GameLayout.BuildPath(layout.OnePath);
             string chunk0Out = GameLayout.BuildPath(layout.Chunk0Path);
+            string foxfsMd5 = Md5Key.ToHex(Md5Key.Of(plan.Foxfs));
 
             bool writeZero = currentZero == null || !SameAsCurrent(plan.Zero, currentZero);
             bool writeOne = currentOne == null || !SameAsCurrent(plan.One, currentOne);
-            if (writeZero)
-                step($"Building 00.dat ({plan.Zero.Count:n0} files)");
-            if (writeZero)
-                LogWrite("00.dat", QarWriter.Write(zeroOut, GameLayout.ZeroFlags, plan.Zero), timer);
-            if (writeOne)
-                step($"Building 01.dat ({plan.One.Count:n0} files)");
-            if (writeOne)
-                LogWrite("01.dat", QarWriter.Write(oneOut, GameLayout.OneFlags, plan.One), timer);
-
             bool writeChunk0;
-            using (QarArchive chunk0 = QarArchive.Open(layout.Chunk0Path))
+            QarArchive? chunk0 = null;
+            if (trusted && state.Applied != null && state.Applied.FoxfsMd5 == foxfsMd5 && state.Applied.Chunk0.QuickMatch(layout.Chunk0Path))
             {
+                writeChunk0 = false;
+            }
+            else
+            {
+                if (baseArchives.IsValueCreated)
+                    chunk0 = baseArchives.Value.FirstOrDefault(a => string.Equals(a.Path, layout.Chunk0Path, StringComparison.OrdinalIgnoreCase));
+                if (chunk0 == null)
+                    chunk0 = ownedChunk0 = QarArchive.Open(layout.Chunk0Path);
                 writeChunk0 = !Foxfs.Read(chunk0).AsSpan().SequenceEqual(plan.Foxfs);
-                if (writeChunk0)
-                    step("Updating chunk0.dat");
-                if (writeChunk0)
-                    LogWrite("chunk0.dat", QarWriter.Write(chunk0Out, chunk0.Flags, Chunk0Items(chunk0, plan.Foxfs)), timer);
             }
 
             var journal = new Journal(layout, "apply mods");
+            QarWriteResult? zeroResult = null;
+            QarWriteResult? oneResult = null;
+            var stagedGameDir = new List<(string Staged, string Target, string? Backup)>();
+            int removed = RemoveGameDirFiles(layout, state, plan.GameDir.ContainsKey, journal);
+            var stepGate = new object();
+            void Report(string message) { lock (stepGate) step(message); }
+
+            var tasks = new List<Action>(4);
+            if (writeZero)
+            {
+                tasks.Add(() =>
+                {
+                    Report($"Building 00.dat ({plan.Zero.Count:n0} files)");
+                    zeroResult = QarWriter.Write(zeroOut, GameLayout.ZeroFlags, plan.Zero);
+                    LogWrite("00.dat", zeroResult, timer);
+                });
+            }
+            if (writeOne)
+            {
+                tasks.Add(() =>
+                {
+                    Report($"Building 01.dat ({plan.One.Count:n0} files)");
+                    oneResult = QarWriter.Write(oneOut, GameLayout.OneFlags, plan.One);
+                    LogWrite("01.dat", oneResult, timer);
+                });
+            }
+            if (writeChunk0)
+            {
+                tasks.Add(() =>
+                {
+                    Report("Updating chunk0.dat");
+                    LogWrite("chunk0.dat", QarWriter.Write(chunk0Out, chunk0!.Flags, Chunk0Items(chunk0, plan.Foxfs)), timer);
+                });
+            }
+            tasks.Add(() => stagedGameDir = StageGameDir(layout, state, plan, options.Reapply));
+            RunParallel([.. tasks]);
+
+            ownedChunk0?.Dispose();
+            ownedChunk0 = null;
+
             if (writeZero) journal.Replace(zeroOut, layout.ZeroPath);
             if (writeOne) journal.Replace(oneOut, layout.OnePath);
             if (writeChunk0) journal.Replace(chunk0Out, layout.Chunk0Path);
-            (int placed, int removed) = PlanGameDir(layout, state, plan, journal, options.Reapply);
+            foreach ((string staged, string target, string? backup) in stagedGameDir)
+                journal.Place(staged, target, backup);
+            int placed = stagedGameDir.Count;
+
+            FileFingerprint zeroFingerprint = null!, oneFingerprint = null!;
+            RunParallel(
+                () => zeroFingerprint = writeZero ? FingerprintOf(zeroOut, zeroResult!) : state.Applied!.Zero,
+                () => oneFingerprint = writeOne ? FingerprintOf(oneOut, oneResult!) : state.Applied!.One);
+            FileFingerprint chunk0Fingerprint = writeChunk0
+                ? new FileFingerprint { Size = new FileInfo(chunk0Out).Length, LastWriteUtc = File.GetLastWriteTimeUtc(chunk0Out) }
+                : state.Applied?.Chunk0 ?? new FileFingerprint { Size = new FileInfo(layout.Chunk0Path).Length, LastWriteUtc = File.GetLastWriteTimeUtc(layout.Chunk0Path) };
 
             var newState = Clone(state);
             newState.Applied = new AppliedState
             {
                 Utc = DateTime.UtcNow,
-                Zero = writeZero ? FileFingerprint.Of(zeroOut) : state.Applied!.Zero,
-                One = writeOne ? FileFingerprint.Of(oneOut) : state.Applied!.One,
-                Chunk0 = writeChunk0 ? new FileFingerprint { Size = new FileInfo(chunk0Out).Length, LastWriteUtc = File.GetLastWriteTimeUtc(chunk0Out) }
-                    : state.Applied?.Chunk0 ?? new FileFingerprint { Size = new FileInfo(layout.Chunk0Path).Length, LastWriteUtc = File.GetLastWriteTimeUtc(layout.Chunk0Path) },
-                FoxfsMd5 = Md5Key.ToHex(Md5Key.Of(plan.Foxfs)),
+                Zero = zeroFingerprint,
+                One = oneFingerprint,
+                Chunk0 = chunk0Fingerprint,
+                FoxfsMd5 = foxfsMd5,
                 ModIds = plan.ModIds,
                 ModPackages = mods.ToDictionary(m => m.Id, m => m.Manifest.PackageMd5, StringComparer.Ordinal),
                 Packs = plan.Packs,
+                BaseArchives = BaseArchiveStamps(layout, writeChunk0 ? chunk0Fingerprint : null),
             };
             newState.GameDirFiles = NewGameDirState(layout, state, plan);
             journal.CommitState(newState);
-            journal.SyncSnakeBite();
+            journal.SyncSnakeBite(zeroFingerprint.Md5 + oneFingerprint.Md5);
             journal.Delete(Path.Combine(layout.StagingDir, "gamedir"));
 
             foreach (QarArchive archive in opened)
@@ -134,8 +187,13 @@ public static class Applier
         }
         finally
         {
-            foreach (QarArchive archive in opened)
-                archive.Dispose();
+            ownedChunk0?.Dispose();
+            lock (openedGate)
+            {
+                foreach (QarArchive archive in opened)
+                    archive.Dispose();
+                opened.Clear();
+            }
             mods.ForEach(m => m.Close()); // the mods folder files are not held open between applies
         }
     }
@@ -152,13 +210,77 @@ public static class Applier
         }
     }
 
-    private static QarArchive Track(List<QarArchive> opened, QarArchive archive)
+    private static QarArchive Track(List<QarArchive> opened, object gate, QarArchive archive)
     {
-        opened.Add(archive);
+        lock (gate)
+            opened.Add(archive);
         return archive;
     }
 
-    public static List<QarArchive> OpenBaseArchives(GameLayout layout, List<QarArchive> opened)
+    internal static void RunParallel(params Action[] actions)
+    {
+        if (actions.Length == 0)
+            return;
+        if (actions.Length == 1)
+        {
+            actions[0]();
+            return;
+        }
+        try
+        {
+            Parallel.Invoke(actions);
+        }
+        catch (AggregateException e)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.Flatten().InnerExceptions[0]).Throw();
+        }
+    }
+
+    internal static FileFingerprint FingerprintOf(string path, QarWriteResult result) =>
+        result.FileMd5 is { } md5
+            ? new FileFingerprint { Size = result.Length, LastWriteUtc = File.GetLastWriteTimeUtc(path), Md5 = Md5Key.ToHex(md5) }
+            : FileFingerprint.Of(path);
+
+    private static bool BaseArchivesMatch(GameLayout layout, Dictionary<string, FileFingerprint>? recorded)
+    {
+        if (recorded == null)
+            return false;
+        int count = 0;
+        foreach (string path in layout.BaseArchives)
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+                continue;
+            count++;
+            string name = Path.GetFileName(path);
+            if (!recorded.TryGetValue(name, out FileFingerprint? expected) || info.Length != expected.Size || info.LastWriteTimeUtc != expected.LastWriteUtc)
+                return false;
+        }
+        return count == recorded.Count;
+    }
+
+    internal static Dictionary<string, FileFingerprint> BaseArchiveStamps(GameLayout layout, FileFingerprint? chunk0Override = null)
+    {
+        var stamps = new Dictionary<string, FileFingerprint>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in layout.BaseArchives)
+        {
+            string name = Path.GetFileName(path);
+            if (chunk0Override != null && string.Equals(path, layout.Chunk0Path, StringComparison.OrdinalIgnoreCase))
+            {
+                stamps[name] = chunk0Override;
+                continue;
+            }
+            var info = new FileInfo(path);
+            if (info.Exists)
+                stamps[name] = new FileFingerprint { Size = info.Length, LastWriteUtc = info.LastWriteTimeUtc };
+        }
+        return stamps;
+    }
+
+    public static List<QarArchive> OpenBaseArchives(GameLayout layout, List<QarArchive> opened) =>
+        OpenBaseArchives(layout, opened, null);
+
+    private static List<QarArchive> OpenBaseArchives(GameLayout layout, List<QarArchive> opened, object? gate)
     {
         string[] paths = layout.BaseArchives.ToArray();
         var archives = new QarArchive?[paths.Length];
@@ -177,9 +299,19 @@ public static class Applier
                 archive?.Dispose();
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
         }
-        foreach (QarArchive? archive in archives)
-            if (archive != null)
-                opened.Add(archive);
+        if (gate != null)
+        {
+            lock (gate)
+                foreach (QarArchive? archive in archives)
+                    if (archive != null)
+                        opened.Add(archive);
+        }
+        else
+        {
+            foreach (QarArchive? archive in archives)
+                if (archive != null)
+                    opened.Add(archive);
+        }
         return archives.Where(a => a != null).Select(a => a!).ToList();
     }
 
@@ -251,14 +383,15 @@ public static class Applier
                 throw new InvalidDataException($"{relative} can't be placed or removed, because the game folder has a {(dir == target ? "folder" : "file")} called {Path.GetRelativePath(layout.GameDir, dir)} in the way");
     }
 
-    private static (int Placed, int Removed) PlanGameDir(GameLayout layout, ManagerState state, BuildPlan plan, Journal journal, string? reapply)
+    private static List<(string Staged, string Target, string? Backup)> StageGameDir(GameLayout layout, ManagerState state, BuildPlan plan, string? reapply)
     {
-        int placed = 0, removed = RemoveGameDirFiles(layout, state, plan.GameDir.ContainsKey, journal);
-
         string staging = Path.Combine(layout.StagingDir, "gamedir");
         if (Directory.Exists(staging))
             AtomicFile.DeleteDirectory(staging);
-        foreach ((string relative, GameDirFile file) in plan.GameDir.OrderBy(f => f.Key, StringComparer.OrdinalIgnoreCase))
+
+        var ordered = plan.GameDir.OrderBy(f => f.Key, StringComparer.OrdinalIgnoreCase).ToList();
+        var toStage = new List<(string Relative, GameDirFile File, string Staged, string Target, string? Backup)>();
+        foreach ((string relative, GameDirFile file) in ordered)
         {
             string target = layout.GameDirTarget(relative)!;
             CheckTarget(layout, relative, target);
@@ -278,19 +411,49 @@ public static class Applier
                 Log.Info($"[Apply] {relative} exists and is not from a mod; keeping it in {layout.GameDirOriginalsDir} to restore later");
             }
             string staged = Path.Combine(staging, ModLibrary.DiskName(relative));
-            Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
-            using (Stream input = file.Mod.OpenFile(file.ZipName))
-            using (var output = new FileStream(staged, FileMode.Create, FileAccess.Write))
-            {
-                input.CopyTo(output);
-                output.Flush(flushToDisk: true);
-            }
-            if (Md5Key.ToHex(Md5Key.OfFile(staged)) != file.Md5)
-                throw new InvalidDataException($"{relative}: this file in the mod changed since you added it. Add the mod again.");
-            journal.Place(staged, target, backup);
-            placed++;
+            toStage.Add((relative, file, staged, target, backup));
         }
-        return (placed, removed);
+
+        if (toStage.Count == 1)
+        {
+            StageOneGameDirFile(toStage[0], new byte[1 << 18]);
+        }
+        else if (toStage.Count > 1)
+        {
+            try
+            {
+                Parallel.ForEach(toStage, () => new byte[1 << 18], (entry, _, buffer) =>
+                {
+                    StageOneGameDirFile(entry, buffer);
+                    return buffer;
+                }, _ => { });
+            }
+            catch (AggregateException e)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.Flatten().InnerExceptions[0]).Throw();
+            }
+        }
+
+        return toStage.Select(e => (e.Staged, e.Target, e.Backup)).ToList();
+    }
+
+    private static void StageOneGameDirFile((string Relative, GameDirFile File, string Staged, string Target, string? Backup) entry, byte[] buffer)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(entry.Staged)!);
+        using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+        using (Stream input = entry.File.Mod.OpenFile(entry.File.ZipName))
+        using (var output = new FileStream(entry.Staged, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+        {
+            int read;
+            while ((read = input.Read(buffer)) > 0)
+            {
+                md5.AppendData(buffer, 0, read);
+                output.Write(buffer, 0, read);
+            }
+            output.Flush(flushToDisk: true);
+        }
+        if (Convert.ToHexString(md5.GetHashAndReset()) != entry.File.Md5)
+            throw new InvalidDataException($"{entry.Relative}: this file in the mod changed since you added it. Add the mod again.");
     }
 
     private static Dictionary<string, ManagedFile> NewGameDirState(GameLayout layout, ManagerState state, BuildPlan plan)

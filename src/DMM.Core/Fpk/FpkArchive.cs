@@ -130,43 +130,49 @@ public sealed class FpkArchive
     /// <summary>Writes the archive like GzsTool FpkFile.Write. Entries keep their order.</summary>
     public byte[] Write()
     {
-        using var output = new MemoryStream();
         int indexSize = HeaderSize + EntrySize * Entries.Count + ReferenceSize * References.Count;
-        output.SetLength(indexSize);
-        output.Position = indexSize;
-
-        var entryStrings = new (int Offset, int Length)[Entries.Count];
+        var entryNames = new byte[Entries.Count][];
         var entryMd5 = new byte[Entries.Count][];
+        var entryStrings = new (int Offset, int Length)[Entries.Count];
+        int cursor = indexSize;
         for (int i = 0; i < Entries.Count; i++)
         {
             FpkEntry entry = Entries[i];
             byte[] name = entry.EncryptedName ?? AnsiText.GetBytes(entry.QarPath);
+            entryNames[i] = name;
             entryMd5[i] = entry.EncryptedName != null ? entry.Md5 : Md5Key.ToBytes(Md5Key.Of(name));
-            entryStrings[i] = ((int)output.Position, name.Length);
-            output.Write(name);
-            output.WriteByte(0);
+            entryStrings[i] = (cursor, name.Length);
+            cursor += name.Length + 1;
         }
+        var referenceNames = new byte[References.Count][];
         var referenceStrings = new (int Offset, int Length)[References.Count];
         for (int i = 0; i < References.Count; i++)
         {
             byte[] name = AnsiText.GetBytes(References[i]);
-            referenceStrings[i] = ((int)output.Position, name.Length);
-            output.Write(name);
-            output.WriteByte(0);
+            referenceNames[i] = name;
+            referenceStrings[i] = (cursor, name.Length);
+            cursor += name.Length + 1;
         }
-        Pad16(output);
+        cursor = Align16(cursor);
 
         var dataPositions = new (uint Offset, int Size)[Entries.Count];
         for (int i = 0; i < Entries.Count; i++)
         {
-            dataPositions[i] = ((uint)output.Position, Entries[i].Data.Length);
-            output.Write(Entries[i].Data);
-            Pad16(output);
+            int size = Entries[i].Data.Length;
+            dataPositions[i] = ((uint)cursor, size);
+            cursor = Align16(cursor + size);
         }
-        uint fileSize = (uint)output.Position;
 
-        byte[] bytes = output.ToArray();
+        byte[] bytes = new byte[cursor];
         Span<byte> h = bytes;
+        for (int i = 0; i < Entries.Count; i++)
+            entryNames[i].CopyTo(bytes, entryStrings[i].Offset);
+        for (int i = 0; i < References.Count; i++)
+            referenceNames[i].CopyTo(bytes, referenceStrings[i].Offset);
+        for (int i = 0; i < Entries.Count; i++)
+            Entries[i].Data.CopyTo(bytes, (int)dataPositions[i].Offset);
+
+        uint fileSize = (uint)cursor;
         BinaryPrimitives.WriteUInt32LittleEndian(h, MagicFoxf);
         BinaryPrimitives.WriteUInt16LittleEndian(h[4..], 0x6B70); // pk
         h[6] = IsFpkd ? (byte)0x64 : (byte)0x00;
@@ -196,10 +202,5 @@ public sealed class FpkArchive
         return bytes;
     }
 
-    private static void Pad16(Stream output)
-    {
-        long remainder = output.Position % 16;
-        for (long i = remainder; i is > 0 and < 16; i++)
-            output.WriteByte(0);
-    }
+    private static int Align16(int value) => (value + 15) & ~15;
 }

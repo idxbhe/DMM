@@ -15,8 +15,10 @@ public sealed class PlanInputs
     public required QarArchive BaselineZero { get; init; }
     public required QarArchive BaselineOne { get; init; }
     public required byte[] BaseFoxfs { get; init; }
-    /// <summary>Opened base archives in SnakeBite ReadBaseData priority order (missing ones left out).</summary>
-    public required IReadOnlyList<QarArchive> BaseArchives { get; init; }
+    /// <summary>Opened base archives in SnakeBite ReadBaseData priority order (missing ones left out), loaded on demand.</summary>
+    public required Lazy<IReadOnlyList<QarArchive>> BaseArchives { get; init; }
+    /// <summary>True when every base archive has the same size and timestamp as the last apply, so PreviousPacks VanillaId values are still valid.</summary>
+    public bool BaseArchivesUnchanged { get; init; }
     /// <summary>The current 00.dat/01.dat when DMM wrote them: entries with matching content are copied unchanged.</summary>
     public QarArchive? CurrentZero { get; init; }
     public QarArchive? CurrentOne { get; init; }
@@ -40,7 +42,7 @@ public static class BuildPlanner
 {
     private abstract record Content(string Name);
     private sealed record ModFileContent(string Name, LibraryMod Mod, string ZipName, UInt128 Md5) : Content(Name);
-    private sealed record MergedContent(string Name, byte[] Data) : Content(Name);
+    private sealed record MergedContent(string Name, byte[] Data, UInt128 Md5) : Content(Name);
     private sealed record ReusedContent(string Name, QarArchive Archive, QarEntryInfo Entry) : Content(Name);
 
     private sealed record PackStep(LibraryMod Mod, string ZipName, bool ListsFpkEntries);
@@ -122,11 +124,24 @@ public static class BuildPlanner
         ulong hash = FoxPath.NameToHash(packPath);
 
         // SnakeBite pulls the vanilla pack only for the first mod to place the pack, and only when it lists FpkEntries for it
-        (QarArchive Archive, QarEntryInfo Entry)? vanilla = steps[0].ListsFpkEntries ? FindVanilla(hash, inputs.BaseArchives) : null;
+        string stepsPart = string.Join("|", steps.Select(s => $"{s.Mod.Id}:{Md5Key.ToHex(s.Mod.FileMd5(s.ZipName))}"));
+        if (inputs.CurrentZero is { } cachedCurrent && inputs.PreviousPacks.TryGetValue(packPath, out PackRecord? cached)
+            && cached.VanillaId != null && (inputs.BaseArchivesUnchanged || !steps[0].ListsFpkEntries))
+        {
+            string expectedVanillaId = steps[0].ListsFpkEntries ? cached.VanillaId : "";
+            string cachedKey = PackKey(packPath, expectedVanillaId, stepsPart);
+            if (cached.Key == cachedKey && cachedCurrent.TryGetEntry(hash, out QarEntryInfo cachedEntry)
+                && Md5Key.ToHex(cachedEntry.Md5) == cached.Md5)
+            {
+                var reusedRecord = new PackRecord { Key = cachedKey, Md5 = cached.Md5, VanillaId = expectedVanillaId, Steps = steps.Select(s => s.Mod.Id).ToList() };
+                return (new ReusedContent(packPath, cachedCurrent, cachedEntry), reusedRecord, true, 0);
+            }
+        }
+
+        (QarArchive Archive, QarEntryInfo Entry)? vanilla = steps[0].ListsFpkEntries ? FindVanilla(hash, inputs.BaseArchives.Value) : null;
         string vanillaId = vanilla is { } v ? $"{Path.GetFileName(v.Archive.Path)}:{Md5Key.ToHex(v.Entry.Md5)}" : "";
-        string key = Md5Key.ToHex(Md5Key.Of(AnsiText.GetBytes(packPath + "|" + vanillaId + "|" +
-            string.Join("|", steps.Select(s => $"{s.Mod.Id}:{Md5Key.ToHex(s.Mod.FileMd5(s.ZipName))}")))));
-        var record = new PackRecord { Key = key, Steps = steps.Select(s => s.Mod.Id).ToList() };
+        string key = PackKey(packPath, vanillaId, stepsPart);
+        var record = new PackRecord { Key = key, VanillaId = vanillaId, Steps = steps.Select(s => s.Mod.Id).ToList() };
 
         if (inputs.PreviousPacks.TryGetValue(packPath, out PackRecord? previous) && previous.Key == key && inputs.CurrentZero is { } current
             && current.TryGetEntry(hash, out QarEntryInfo existingEntry) && Md5Key.ToHex(existingEntry.Md5) == previous.Md5)
@@ -136,48 +151,63 @@ public static class BuildPlanner
         }
 
         Content? content = null;
+        FpkArchive? currentPack = null;
         int merges = 0;
         foreach (PackStep step in steps)
         {
             string modName = step.Mod.Metadata.Name;
-            byte[]? existing = null;
-            string existingSource = "";
-            if (content != null)
+            string existingSource;
+            if (currentPack != null)
             {
-                existing = content is MergedContent m ? m.Data : ((ModFileContent)content).Mod.ReadFile(((ModFileContent)content).ZipName);
                 existingSource = "earlier mod";
+            }
+            else if (content is ModFileContent earlier)
+            {
+                existingSource = "earlier mod";
+                currentPack = ReadPackForMerge(earlier.Mod.ReadFile(earlier.ZipName), inputs.FpkDictionary.Value, modName, packPath, existingSource);
             }
             else if (vanilla is { } van)
             {
-                existing = van.Archive.ReadContent(van.Entry);
                 existingSource = Path.GetFileName(van.Archive.Path);
+                currentPack = ReadPackForMerge(van.Archive.ReadContent(van.Entry), inputs.FpkDictionary.Value, modName, packPath, existingSource);
             }
-
-            if (existing == null)
+            else
             {
                 content = new ModFileContent(packPath, step.Mod, step.ZipName, step.Mod.FileMd5(step.ZipName));
                 continue;
             }
 
-            FpkArchive existingPack, modPack;
-            try
-            {
-                existingPack = FpkArchive.Read(existing, inputs.FpkDictionary.Value);
-                modPack = FpkArchive.Read(step.Mod.ReadFile(step.ZipName), inputs.FpkDictionary.Value);
-            }
-            catch (InvalidDataException e)
-            {
-                throw new InvalidDataException($"{modName}: couldn't combine {packPath} with the version from {existingSource} ({e.Message})", e);
-            }
-            foreach (string dropped in FpkMerge.DroppedNames(existingPack, modPack, fpkd))
+            FpkArchive modPack = ReadPackForMerge(step.Mod.ReadFile(step.ZipName), inputs.FpkDictionary.Value, modName, packPath, existingSource);
+            foreach (string dropped in FpkMerge.DroppedNames(currentPack, modPack, fpkd))
                 warnings.Add($"{modName}: {dropped} was left out when combining {packPath}, because the game doesn't read that file type there. That's harmless ({(fpkd ? "fpkd" : "fpk")} order table)");
-            content = new MergedContent(packPath, FpkMerge.Merge(existingPack, modPack, fpkd).Write());
+            int existingCount = currentPack.Entries.Count;
+            currentPack = FpkMerge.Merge(currentPack, modPack, fpkd);
             merges++;
-            Log.Debug($"[Plan] {packPath}: merged {modName} with {existingSource} ({modPack.Entries.Count} files into {existingPack.Entries.Count})");
+            Log.Debug($"[Plan] {packPath}: merged {modName} with {existingSource} ({modPack.Entries.Count} files into {existingCount})");
+        }
+        if (currentPack != null)
+        {
+            byte[] mergedBytes = currentPack.Write();
+            content = new MergedContent(packPath, mergedBytes, Md5Key.Of(mergedBytes));
         }
 
         record.Md5 = Md5Key.ToHex(ContentMd5(content!));
         return (content!, record, false, merges);
+    }
+
+    private static string PackKey(string packPath, string vanillaId, string stepsPart) =>
+        Md5Key.ToHex(Md5Key.Of(AnsiText.GetBytes(packPath + "|" + vanillaId + "|" + stepsPart)));
+
+    private static FpkArchive ReadPackForMerge(byte[] data, FpkDictionary dictionary, string modName, string packPath, string existingSource)
+    {
+        try
+        {
+            return FpkArchive.Read(data, dictionary);
+        }
+        catch (InvalidDataException e)
+        {
+            throw new InvalidDataException($"{modName}: couldn't combine {packPath} with the version from {existingSource} ({e.Message})", e);
+        }
     }
 
     private static (QarArchive Archive, QarEntryInfo Entry)? FindVanilla(ulong hash, IReadOnlyList<QarArchive> archives)
@@ -191,7 +221,7 @@ public static class BuildPlanner
     private static UInt128 ContentMd5(Content content) => content switch
     {
         ModFileContent file => file.Md5,
-        MergedContent merged => Md5Key.Of(merged.Data),
+        MergedContent merged => merged.Md5,
         ReusedContent reused => reused.Entry.Md5,
         _ => throw new InvalidOperationException(),
     };
@@ -226,7 +256,7 @@ public static class BuildPlanner
             QarSource source = content switch
             {
                 ModFileContent file => new FileQarSource(() => file.Mod.OpenFile(file.ZipName), file.Mod.FileSize(file.ZipName), compress, file.Md5),
-                MergedContent merged => new BytesQarSource(merged.Data, compress),
+                MergedContent merged => new BytesQarSource(merged.Data, compress, merged.Md5),
                 _ => throw new InvalidOperationException(),
             };
             foreach (QarArchive archive in archives)

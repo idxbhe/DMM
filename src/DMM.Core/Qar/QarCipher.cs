@@ -1,6 +1,8 @@
 // QAR header masks and section, entry and lua ciphers
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace DMM.Core.Qar;
 
@@ -19,6 +21,26 @@ public static class QarCipher
 
     private static readonly uint[] SectionKeys = [0x41441043, 0x11C22050, 0xD05608C3, 0x532C7319];
     private static readonly uint[] DataKeys = [0xBB8ADEDB, 0x65229958, 0x08453206, 0x88121302, 0x4C344955, 0x2C02F10C, 0x4887F823, 0xF3818583];
+    // ((hashLow + (block * 8) / 11) % 4) repeats every 11 blocks (88 bytes); 5 repeats allow 352-byte runs from any start in 0..87
+    private const int KeyPeriod = 88;
+    private static readonly byte[][] KeyTables = BuildKeyTables();
+
+    private static byte[][] BuildKeyTables()
+    {
+        var tables = new byte[4][];
+        for (int phase = 0; phase < 4; phase++)
+        {
+            var table = new byte[KeyPeriod * 5];
+            for (int block = 0; block < 11 * 5; block++)
+            {
+                int index = 2 * ((phase + (block * 8) / 11) & 3);
+                BinaryPrimitives.WriteUInt32LittleEndian(table.AsSpan(block * 8), DataKeys[index]);
+                BinaryPrimitives.WriteUInt32LittleEndian(table.AsSpan(block * 8 + 4), DataKeys[index + 1]);
+            }
+            tables[phase] = table;
+        }
+        return tables;
+    }
 
     public static int BlockShift(uint flags) => (flags & 0x800) != 0 ? 12 : 10;
 
@@ -43,25 +65,65 @@ public static class QarCipher
     /// </summary>
     public static void CryptData(Span<byte> data, uint hashLow, long startOffset = 0)
     {
-        int blocks = data.Length / 8;
-        Span<uint> words = MemoryMarshal.Cast<byte, uint>(data[..(blocks * 8)]);
-        for (int i = 0; i < blocks; i++)
+        int length = data.Length;
+        if (length == 0)
+            return;
+
+        byte[] table = KeyTables[hashLow & 3];
+        int keyPos = (int)(startOffset % KeyPeriod);
+        int offset = 0;
+        ref byte dst = ref MemoryMarshal.GetReference(data);
+        ref byte key = ref MemoryMarshal.GetArrayDataReference(table);
+
+        if (Vector256.IsHardwareAccelerated)
         {
-            long offset = startOffset + i * 8L;
-            int index = (int)(2 * ((hashLow + offset / 11) % 4));
-            words[i * 2] ^= DataKeys[index];
-            words[i * 2 + 1] ^= DataKeys[index + 1];
+            while (length - offset >= 352)
+            {
+                ref byte d = ref Unsafe.Add(ref dst, offset);
+                ref byte k = ref Unsafe.Add(ref key, keyPos);
+                for (int chunk = 0; chunk < 352; chunk += 32)
+                    (Vector256.LoadUnsafe(ref d, (nuint)chunk) ^ Vector256.LoadUnsafe(ref k, (nuint)chunk)).StoreUnsafe(ref d, (nuint)chunk);
+                offset += 352;
+            }
+            while (length - offset >= 32)
+            {
+                (Vector256.LoadUnsafe(ref dst, (nuint)offset) ^ Vector256.LoadUnsafe(ref key, (nuint)keyPos)).StoreUnsafe(ref dst, (nuint)offset);
+                offset += 32;
+                keyPos += 32;
+                if (keyPos >= KeyPeriod)
+                    keyPos -= KeyPeriod;
+            }
+        }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            while (length - offset >= 16)
+            {
+                (Vector128.LoadUnsafe(ref dst, (nuint)offset) ^ Vector128.LoadUnsafe(ref key, (nuint)keyPos)).StoreUnsafe(ref dst, (nuint)offset);
+                offset += 16;
+                keyPos += 16;
+                if (keyPos >= KeyPeriod)
+                    keyPos -= KeyPeriod;
+            }
         }
 
-        int remaining = data.Length % 8;
-        long tailStart = startOffset + blocks * 8L;
-        for (int i = 0; i < remaining; i++)
+        while (length - offset >= 8)
         {
-            long offset = tailStart + i;
-            int index = (int)(2 * ((hashLow + (offset - offset % 8) / 11) % 4));
-            int byteIndex = (int)(offset % 8);
-            uint key = byteIndex < 4 ? DataKeys[index] : DataKeys[index + 1];
-            data[blocks * 8 + i] ^= (byte)(key >> (8 * (byteIndex % 4)));
+            ulong value = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref dst, offset))
+                ^ Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref key, keyPos));
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref dst, offset), value);
+            offset += 8;
+            keyPos += 8;
+            if (keyPos >= KeyPeriod)
+                keyPos -= KeyPeriod;
+        }
+
+        while (offset < length)
+        {
+            Unsafe.Add(ref dst, offset) ^= Unsafe.Add(ref key, keyPos);
+            offset++;
+            keyPos++;
+            if (keyPos == KeyPeriod)
+                keyPos = 0;
         }
     }
 

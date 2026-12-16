@@ -53,6 +53,7 @@ public sealed class LibraryMod
 
     // packages opened for reading, one per reader at a time (a zip cannot be read by two threads); closed by Close
     private readonly ConcurrentBag<MgsvPackage> open = [];
+    private string? packageRoot;
 
     /// <summary>Date of the file it was added from; copies added before that was recorded use the date they were added.</summary>
     public DateTime SourceDate => Manifest.SourceModifiedUtc != default ? Manifest.SourceModifiedUtc : Directory.GetCreationTimeUtc(Dir);
@@ -70,7 +71,24 @@ public sealed class LibraryMod
             throw new FileNotFoundException($"{Metadata.Name}: {name} isn't in the mod file");
         if (PackageFile is not { } packageFile)
             return File.OpenRead(Path.Combine(FilesDir, ModLibrary.DiskName(name)));
-        MgsvPackage package = open.TryTake(out MgsvPackage? idle) ? idle : MgsvPackage.Open(packageFile);
+        MgsvPackage package;
+        if (!open.TryTake(out MgsvPackage? idle))
+        {
+            string? root = Volatile.Read(ref packageRoot);
+            if (root != null)
+            {
+                package = MgsvPackage.OpenForReading(packageFile, root, Metadata);
+            }
+            else
+            {
+                package = MgsvPackage.Open(packageFile);
+                Volatile.Write(ref packageRoot, package.RootPrefix);
+            }
+        }
+        else
+        {
+            package = idle;
+        }
         try
         {
             if (!package.Contains(name))
@@ -289,35 +307,72 @@ public sealed class ModLibrary(string libraryDir)
             Directory.CreateDirectory(staging);
 
             var manifest = new LibraryManifest { Name = meta.Name, Version = meta.Version, SourceFileName = Path.GetFileName(mgsvPath) };
-            byte[] buffer = new byte[1 << 20];
+            var info = new FileInfo(mgsvPath);
             // only what metadata.xml installs is listed: readmes, previews and junk entries (stream names, odd paths) are never read
-            foreach (string name in package.FileNames.Where(used.Contains))
+            List<string> names = package.FileNames.Where(used.Contains).ToList();
+            Task<UInt128> packageMd5Task = Task.Run(() => Md5Key.OfFile(mgsvPath));
+            try
             {
-                using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
-                long size = 0;
-                using (Stream input = package.OpenFile(name))
+                if (names.Count <= 4 || info.Length < 1 << 18)
                 {
-                    int read;
-                    while ((read = input.Read(buffer)) > 0)
-                    {
-                        md5.AppendData(buffer, 0, read);
-                        size += read;
-                    }
+                    byte[] buffer = new byte[1 << 20];
+                    foreach (string name in names)
+                        manifest.Files[name] = HashZipEntry(package, name, buffer);
                 }
-                manifest.Files[name] = new LibraryFile { Size = size, Md5 = Convert.ToHexString(md5.GetHashAndReset()) };
+                else
+                {
+                    var results = new LibraryFile[names.Count];
+                    var pool = new ConcurrentBag<MgsvPackage>();
+                    string rootPrefix = package.RootPrefix;
+                    var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 4) };
+                    try
+                    {
+                        Parallel.For(0, names.Count, parallelOptions, () => new byte[1 << 18], (i, _, buffer) =>
+                        {
+                            MgsvPackage reader = pool.TryTake(out MgsvPackage? idle) ? idle : MgsvPackage.OpenForReading(mgsvPath, rootPrefix, meta);
+                            try
+                            {
+                                results[i] = HashZipEntry(reader, names[i], buffer);
+                                pool.Add(reader);
+                            }
+                            catch
+                            {
+                                reader.Dispose();
+                                throw;
+                            }
+                            return buffer;
+                        }, _ => { });
+                    }
+                    catch (AggregateException e)
+                    {
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.Flatten().InnerExceptions[0]).Throw();
+                    }
+                    finally
+                    {
+                        while (pool.TryTake(out MgsvPackage? reader))
+                            reader.Dispose();
+                    }
+                    for (int i = 0; i < names.Count; i++)
+                        manifest.Files[names[i]] = results[i];
+                }
+                using (Stream input = package.OpenFile("metadata.xml"))
+                using (var output = new FileStream(Path.Combine(staging, "metadata.xml"), FileMode.CreateNew, FileAccess.Write))
+                    input.CopyTo(output);
+                manifest.PackageMd5 = Md5Key.ToHex(packageMd5Task.GetAwaiter().GetResult());
             }
-            using (Stream input = package.OpenFile("metadata.xml"))
-            using (var output = new FileStream(Path.Combine(staging, "metadata.xml"), FileMode.CreateNew, FileAccess.Write))
-                input.CopyTo(output);
-            manifest.PackageMd5 = Md5Key.ToHex(Md5Key.OfFile(mgsvPath));
+            catch
+            {
+                try { packageMd5Task.GetAwaiter().GetResult(); }
+                catch { }
+                throw;
+            }
             if (samePackageMd5 != null && manifest.PackageMd5 != samePackageMd5)
             {
                 AtomicFile.DeleteDirectory(staging);
                 throw new InvalidDataException($"{Path.GetFileName(mgsvPath)} is a different build of {meta.Name} {meta.Version} than the one in the load order");
             }
-            manifest.SourceModifiedUtc = File.GetLastWriteTimeUtc(mgsvPath);
+            manifest.SourceModifiedUtc = info.LastWriteTimeUtc;
             manifest.PackagePath = takePackage ? "mod.mgsv" : Path.GetFullPath(mgsvPath);
-            var info = new FileInfo(mgsvPath);
             (manifest.PackageSize, manifest.PackageModifiedUtc) = (info.Length, info.LastWriteTimeUtc);
             AtomicFile.WriteAllText(Path.Combine(staging, "manifest.json"), JsonSerializer.Serialize(manifest, LibraryJsonContext.Default.LibraryManifest));
         }
@@ -392,9 +447,11 @@ public sealed class ModLibrary(string libraryDir)
             Directory.CreateDirectory(folder);
             string name = Path.GetFileName(source.InnerEntry!);
             string target = Path.Combine(folder, name);
+            long tempLength = new FileInfo(temp).Length;
+            UInt128? tempMd5 = null;
             for (int n = 2; File.Exists(target); n++)
             {
-                if (new FileInfo(target).Length == new FileInfo(temp).Length && Md5Key.OfFile(target) == Md5Key.OfFile(temp))
+                if (new FileInfo(target).Length == tempLength && Md5Key.OfFile(target) == (tempMd5 ??= Md5Key.OfFile(temp)))
                     return (Path.GetFullPath(target), false);
                 target = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
             }
@@ -415,6 +472,22 @@ public sealed class ModLibrary(string libraryDir)
             if (File.Exists(temp))
                 File.Delete(temp);
         }
+    }
+
+    private static LibraryFile HashZipEntry(MgsvPackage package, string name, byte[] buffer)
+    {
+        using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+        long size = 0;
+        using (Stream input = package.OpenFile(name))
+        {
+            int read;
+            while ((read = input.Read(buffer)) > 0)
+            {
+                md5.AppendData(buffer, 0, read);
+                size += read;
+            }
+        }
+        return new LibraryFile { Size = size, Md5 = Convert.ToHexString(md5.GetHashAndReset()) };
     }
 
     public void Remove(string id)

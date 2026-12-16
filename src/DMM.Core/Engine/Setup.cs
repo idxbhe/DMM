@@ -37,9 +37,10 @@ public static class Setup
         // check every input before the retail copies are replaced: a half-finished Steam verify must not overwrite good copies
         if (previous?.Applied is { } applied && (applied.Zero.Md5 == retailZero.Md5 || applied.One.Md5 == retailOne.Md5))
             throw new InvalidDataException($"00.dat or 01.dat is still the modded one DMM wrote, not retail. Maybe Steam didn't finish a restore? {layout.RetailFilesHint}, then set up.");
-        using (QarArchive chunk0 = QarArchive.Open(layout.Chunk0Path))
-            if (Foxfs.IsPrepared(Foxfs.Read(chunk0)))
-                throw new InvalidOperationException("The game files are already set up for mods, so they aren't retail (foxfs.dat lists a_chunk7.dat)");
+        using QarArchive chunk0 = QarArchive.Open(layout.Chunk0Path);
+        byte[] retailFoxfs = Foxfs.Read(chunk0);
+        if (Foxfs.IsPrepared(retailFoxfs))
+            throw new InvalidOperationException("The game files are already set up for mods, so they aren't retail (foxfs.dat lists a_chunk7.dat)");
         // retail copies that check out outrank a 00.dat/01.dat that differs from them, which is still modded (a SnakeBite install,
         // a half-finished verify, no DMM record to compare with); only a game update changes both, and then the copies go first
         string[] copies = RetailCopies.Paths(layout);
@@ -58,8 +59,11 @@ public static class Setup
         string chunk7Build = GameLayout.BuildPath(layout.Chunk7Path);
         string texture7Build = GameLayout.BuildPath(layout.Texture7Path);
         string chunk0Build = GameLayout.BuildPath(layout.Chunk0Path);
-        byte[] retailFoxfs, preparedFoxfs;
+        byte[] preparedFoxfs = Foxfs.AddChunks(retailFoxfs);
+        if (chunk0.Flags != GameLayout.Chunk0Flags)
+            Log.Warn($"[Setup] chunk0.dat has different header flags from the ones SnakeBite writes, so DMM keeps the retail ones ({chunk0.Flags}, SnakeBite writes {GameLayout.Chunk0Flags})");
 
+        QarWriteResult zeroResult = null!, oneResult = null!;
         using (QarArchive zero = QarArchive.Open(layout.ZeroPath))
         {
             var chunk7 = new List<QarWriteItem>();
@@ -94,31 +98,31 @@ public static class Setup
             if (keepRetailCopies)
                 RetailCopies.Make(layout, [retailZero, retailOne, retailChunk0]);
 
-            LogWrite("a_chunk7.dat", QarWriter.Write(chunk7Build, GameLayout.Chunk7Flags, chunk7), timer);
-            LogWrite("01.dat", QarWriter.Write(oneBuild, GameLayout.OneFlags, one), timer);
-            LogWrite("00.dat", QarWriter.Write(zeroBuild, GameLayout.ZeroFlags, zeroOut), timer);
+            Applier.RunParallel(
+                () => LogWrite("a_chunk7.dat", QarWriter.Write(chunk7Build, GameLayout.Chunk7Flags, chunk7), timer),
+                () => LogWrite("01.dat", oneResult = QarWriter.Write(oneBuild, GameLayout.OneFlags, one), timer),
+                () => LogWrite("00.dat", zeroResult = QarWriter.Write(zeroBuild, GameLayout.ZeroFlags, zeroOut), timer),
+                () =>
+                {
+                    AtomicFile.CopyDurable(layout.OnePath, texture7Build);
+                    Log.Info($"[Setup] a_texture7.dat copied from retail 01.dat at {timer.ElapsedMilliseconds} ms");
+                },
+                () => LogWrite("chunk0.dat", QarWriter.Write(chunk0Build, chunk0.Flags, Applier.Chunk0Items(chunk0, preparedFoxfs)), timer));
         }
 
-        AtomicFile.CopyDurable(layout.OnePath, texture7Build);
-        Log.Info($"[Setup] a_texture7.dat copied from retail 01.dat at {timer.ElapsedMilliseconds} ms");
-
-        using (QarArchive chunk0 = QarArchive.Open(layout.Chunk0Path))
-        {
-            retailFoxfs = Foxfs.Read(chunk0);
-            if (Foxfs.IsPrepared(retailFoxfs))
-                throw new InvalidOperationException("The game files are already set up for mods, so they aren't retail (foxfs.dat lists a_chunk7.dat)");
-            preparedFoxfs = Foxfs.AddChunks(retailFoxfs);
-            if (chunk0.Flags != GameLayout.Chunk0Flags)
-                Log.Warn($"[Setup] chunk0.dat has different header flags from the ones SnakeBite writes, so DMM keeps the retail ones ({chunk0.Flags}, SnakeBite writes {GameLayout.Chunk0Flags})");
-            LogWrite("chunk0.dat", QarWriter.Write(chunk0Build, chunk0.Flags, Applier.Chunk0Items(chunk0, preparedFoxfs)), timer);
-        }
+        chunk0.Dispose();
 
         Directory.CreateDirectory(layout.BaselineDir);
-        AtomicFile.CopyDurable(zeroBuild, GameLayout.BuildPath(layout.BaselineZero));
-        AtomicFile.CopyDurable(oneBuild, GameLayout.BuildPath(layout.BaselineOne));
-        AtomicFile.WriteAllBytes(layout.RetailFoxfs, retailFoxfs);
-        AtomicFile.WriteAllBytes(GameLayout.BuildPath(layout.BaselineFoxfs), preparedFoxfs);
+        FileFingerprint zeroFingerprint = null!, oneFingerprint = null!;
+        Applier.RunParallel(
+            () => AtomicFile.CopyDurable(zeroBuild, GameLayout.BuildPath(layout.BaselineZero)),
+            () => AtomicFile.CopyDurable(oneBuild, GameLayout.BuildPath(layout.BaselineOne)),
+            () => AtomicFile.WriteAllBytes(layout.RetailFoxfs, retailFoxfs),
+            () => AtomicFile.WriteAllBytes(GameLayout.BuildPath(layout.BaselineFoxfs), preparedFoxfs),
+            () => zeroFingerprint = Applier.FingerprintOf(zeroBuild, zeroResult),
+            () => oneFingerprint = Applier.FingerprintOf(oneBuild, oneResult));
 
+        FileFingerprint chunk0Fingerprint = new() { Size = new FileInfo(chunk0Build).Length, LastWriteUtc = File.GetLastWriteTimeUtc(chunk0Build) };
         ManagerState state = previous ?? new ManagerState();
         state.BaselineSource = "setup";
         state.BaselineCreatedUtc = DateTime.UtcNow;
@@ -129,9 +133,9 @@ public static class Setup
         state.Applied = new AppliedState
         {
             Utc = DateTime.UtcNow,
-            Zero = FileFingerprint.Of(zeroBuild),
-            One = FileFingerprint.Of(oneBuild),
-            Chunk0 = new FileFingerprint { Size = new FileInfo(chunk0Build).Length, LastWriteUtc = File.GetLastWriteTimeUtc(chunk0Build) },
+            Zero = zeroFingerprint,
+            One = oneFingerprint,
+            Chunk0 = chunk0Fingerprint,
             FoxfsMd5 = Md5Key.ToHex(Md5Key.Of(preparedFoxfs)),
         };
         state.AwaitingSteamVerify = false;
@@ -146,7 +150,7 @@ public static class Setup
         journal.Replace(zeroBuild, layout.ZeroPath);
         journal.Replace(chunk0Build, layout.Chunk0Path);
         journal.CommitState(state);
-        journal.SyncSnakeBite();
+        journal.SyncSnakeBite(zeroFingerprint.Md5 + oneFingerprint.Md5);
         journal.Run();
         Log.Info($"[Setup] Done in {timer.ElapsedMilliseconds} ms");
     }

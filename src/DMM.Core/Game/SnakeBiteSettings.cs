@@ -28,7 +28,7 @@ public sealed class SnakeBiteSettings
     /// re-runs setup (which would move DMM's files into a_chunk7) nor tries to uninstall DMM's mods.
     /// The first call keeps a copy of the original file in backupDir.
     /// </summary>
-    public static void SyncForDmm(string settingsPath, string zeroPath, string onePath, string backupDir)
+    public static void SyncForDmm(string settingsPath, string zeroPath, string onePath, string backupDir, string? datHash = null)
     {
         if (!File.Exists(settingsPath))
             return;
@@ -44,7 +44,9 @@ public sealed class SnakeBiteSettings
             root.Add(gameData);
 
         // SnakeBite UpdateDatHash: MD5(00.dat) + MD5(01.dat), uppercase hex
-        gameData.SetAttributeValue("DatHash", Md5Key.ToHex(Md5Key.OfFile(zeroPath)) + Md5Key.ToHex(Md5Key.OfFile(onePath)));
+        if (string.IsNullOrEmpty(datHash))
+            datHash = Md5Key.ToHex(Md5Key.OfFile(zeroPath)) + Md5Key.ToHex(Md5Key.OfFile(onePath));
+        gameData.SetAttributeValue("DatHash", datHash);
         foreach (string list in new[] { "FpkEntries", "FileEntries" })
             gameData.Element(list)?.RemoveNodes();
         gameData.Element("QarEntries")?.Elements("QarEntry").Where(e => (string?)e.Attribute("SourceType") != "System").Remove();

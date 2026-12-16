@@ -13,6 +13,7 @@ public sealed class PackRecord
 {
     public string Key { get; set; } = "";
     public string Md5 { get; set; } = "";
+    public string? VanillaId { get; set; }
     public List<string> Steps { get; set; } = [];
 }
 
