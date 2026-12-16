@@ -48,6 +48,10 @@ internal sealed partial class MiddleDragScroll : IMessageFilter
     {
         for (; control != null; control = control.Parent)
         {
+            if (control is ModList)
+                return control;
+            if (control is StackPanel { CanScroll: true })
+                return control;
             if (control is ListBox or ListView or TextBoxBase { Multiline: true } && control is not AutoHeightRichText)
                 return control;
             if (control is ScrollableControl { AutoScroll: true, VerticalScroll.Visible: true })

@@ -1,17 +1,36 @@
-// Vertical layout giving each child full width
+// Vertical layout giving each child full width, with thin scrollbar and smooth scrolling
+using System.Drawing.Drawing2D;
+
 namespace DMM.App;
 
 internal sealed class StackPanel : Panel
 {
+    private readonly bool scrollable;
+    private readonly ThinScrollBar scrollBar = new();
+    private readonly System.Windows.Forms.Timer scrollTimer = new() { Interval = 15 };
     private bool laying;
+    private int contentHeight;
+    private int renderedScrollY;
+    private double scrollY;
+    private double targetScrollY;
 
     /// <summary>Resize to the height of the content (for panels docked to the top).</summary>
     public bool FitHeight { get; init; }
 
+    public bool CanScroll => scrollable && contentHeight > ClientSize.Height;
+
+    public int ScrollOffset
+    {
+        get => (int)Math.Round(scrollY);
+        set => SetScrollImmediate(value);
+    }
+
     public StackPanel(bool scroll = true)
     {
-        AutoScroll = scroll;
+        scrollable = scroll;
+        AutoScroll = false;
         DoubleBuffered = true;
+        scrollTimer.Tick += OnScrollTick;
     }
 
     public void Add(params Control[] controls)
@@ -24,6 +43,69 @@ internal sealed class StackPanel : Panel
             control.TextChanged += OnChildResize;
         }
         ResumeLayout(true);
+    }
+
+    public void ScrollBy(double deltaPixels)
+    {
+        if (!scrollable)
+            return;
+        int max = MaxScroll;
+        if (max <= 0)
+            return;
+        targetScrollY = Math.Clamp(targetScrollY + deltaPixels, 0, max);
+        if (!scrollTimer.Enabled)
+            scrollTimer.Start();
+    }
+
+    private int MaxScroll => Math.Max(0, contentHeight - ClientSize.Height);
+
+    private void SetScrollImmediate(double value)
+    {
+        double clamped = Math.Clamp(value, 0, MaxScroll);
+        scrollTimer.Stop();
+        if (Math.Abs(scrollY - clamped) < 0.01 && Math.Abs(targetScrollY - clamped) < 0.01)
+            return;
+        scrollY = targetScrollY = clamped;
+        ApplyScroll();
+    }
+
+    private void OnScrollTick(object? sender, EventArgs e)
+    {
+        double diff = targetScrollY - scrollY;
+        if (Math.Abs(diff) < 0.6)
+        {
+            scrollY = targetScrollY;
+            scrollTimer.Stop();
+        }
+        else
+        {
+            scrollY += diff * 0.3;
+        }
+        ApplyScroll();
+    }
+
+    private void ApplyScroll()
+    {
+        int next = (int)Math.Round(scrollY);
+        int delta = next - renderedScrollY;
+        if (delta != 0)
+        {
+            laying = true;
+            SuspendLayout();
+            try
+            {
+                foreach (Control child in Controls)
+                    if (child.Visible)
+                        child.Top -= delta;
+                renderedScrollY = next;
+            }
+            finally
+            {
+                ResumeLayout(false);
+                laying = false;
+            }
+        }
+        Invalidate();
     }
 
     public override Size GetPreferredSize(Size proposedSize)
@@ -59,19 +141,22 @@ internal sealed class StackPanel : Panel
         laying = true;
         try
         {
-            // a scrollbar appearing or going narrows the client area, so place once more at the new width
+            int bar = 0;
             int total = 0;
             for (int pass = 0; pass < 2; pass++)
             {
-                int width = ClientSize.Width;
-                total = Place(width);
-                if (!AutoScroll)
+                int width = Math.Max(1, ClientSize.Width - bar);
+                total = Measure(width - Padding.Horizontal);
+                int nextBar = scrollable && total > ClientSize.Height ? scrollBar.TrackWidth(this) + Theme.Scale(this, 2) : 0;
+                if (nextBar == bar)
                     break;
-                AutoScrollMinSize = new Size(0, total);
-                AdjustFormScrollbars(true);
-                if (ClientSize.Width == width)
-                    break;
+                bar = nextBar;
             }
+            contentHeight = total;
+            scrollY = Math.Clamp(scrollY, 0, MaxScroll);
+            targetScrollY = Math.Clamp(targetScrollY, 0, MaxScroll);
+            int finalWidth = Math.Max(1, ClientSize.Width - bar);
+            Place(finalWidth);
             if (FitHeight && Height != total)
                 Height = total;
         }
@@ -79,13 +164,15 @@ internal sealed class StackPanel : Panel
         {
             laying = false;
         }
+        Invalidate();
     }
 
-    private int Place(int clientWidth)
+    private void Place(int clientWidth)
     {
-        int width = clientWidth - Padding.Horizontal;
-        int y = Padding.Top + AutoScrollPosition.Y;
-        int x = Padding.Left + AutoScrollPosition.X;
+        int width = Math.Max(1, clientWidth - Padding.Horizontal);
+        renderedScrollY = (int)Math.Round(scrollY);
+        int y = Padding.Top - renderedScrollY;
+        int x = Padding.Left;
         foreach (Control child in Controls)
         {
             if (!child.Visible)
@@ -95,12 +182,67 @@ internal sealed class StackPanel : Panel
             child.SetBounds(x + child.Margin.Left, y + child.Margin.Top, w, h);
             y += child.Margin.Vertical + h;
         }
-        return y - AutoScrollPosition.Y + Padding.Bottom;
     }
 
     protected override void OnClientSizeChanged(EventArgs e)
     {
         base.OnClientSizeChanged(e);
         PerformLayout();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (!scrollable)
+            return;
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        scrollBar.Paint(e.Graphics, this, contentHeight, ClientSize.Height, scrollY);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (scrollable && MaxScroll > 0)
+        {
+            ScrollBy(-e.Delta * 0.75);
+            if (e is HandledMouseEventArgs handled)
+                handled.Handled = true;
+            return;
+        }
+        base.OnMouseWheel(e);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (scrollable && e.Button == MouseButtons.Left)
+            scrollBar.OnMouseDown(this, e.Location, contentHeight, ClientSize.Height, scrollY, SetScrollImmediate);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (scrollable)
+            scrollBar.OnMouseMove(this, e.Location, contentHeight, ClientSize.Height, SetScrollImmediate);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (scrollable)
+            scrollBar.OnMouseUp(this);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (scrollable)
+            scrollBar.OnMouseLeave(this);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            scrollTimer.Dispose();
+        base.Dispose(disposing);
     }
 }

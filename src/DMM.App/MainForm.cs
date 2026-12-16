@@ -65,7 +65,7 @@ internal sealed partial class MainForm : Form
     private readonly UiButton allOn = new("Disable all", ButtonKind.Subtle) { Dock = DockStyle.Left };
     private readonly Panel orderTop = new() { Dock = DockStyle.Top };
     private readonly Panel libraryTop = new() { Dock = DockStyle.Top, Visible = false };
-    private readonly ToolTip orderCountTip = new();
+    private readonly ThemedToolTip orderCountTip = new();
     private string orderCountLong = "", orderCountShort = "";
     private readonly Segmented librarySort = new("Name", "Load Order", "Date") { ShowDirection = true };
     private readonly WrapLabel orderEmpty = new("", Theme.Body, Theme.Muted) { Dock = DockStyle.Fill, Centered = true, Visible = false };

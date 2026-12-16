@@ -142,7 +142,8 @@ internal sealed partial class MainForm
             }
 
             string author = copy?.Metadata.Author ?? "";
-            string subtitle = config.ShowFileNames ? $"{mod.Version}  ·  {mod.Name}" : author.Length > 0 ? $"{mod.Version}  ·  {author}" : mod.Version;
+            string subtitle = config.ShowFileNames ? $"{mod.Version}  ·  {mod.Name}"
+                : !config.Compact && author.Length > 0 ? $"{mod.Version}  ·  {author}" : mod.Version;
             if (onlyConflicts)
             {
                 // which mods it clashes with, switched-off ones marked
@@ -406,7 +407,7 @@ internal sealed partial class MainForm
         string showing = page + "|" + (entry?.Id ?? "") + "|" + (source != null ? SourceKey(source) : "");
         bool same = showing == shownDetails;
         shownDetails = showing;
-        Point scroll = overviewScroll.AutoScrollPosition;
+        int scroll = overviewScroll.ScrollOffset;
         int filesTop = files.TopItem?.Index ?? 0, conflictsTop = conflictList.TopItem?.Index ?? 0;
 
         detailsBody.SuspendLayout();
@@ -485,7 +486,7 @@ internal sealed partial class MainForm
         ShowModConflicts(entry, source);
         detailsBody.ResumeLayout(true);
         overviewScroll.PerformLayout();
-        overviewScroll.AutoScrollPosition = same ? new Point(-scroll.X, -scroll.Y) : Point.Empty;
+        overviewScroll.ScrollOffset = same ? scroll : 0;
         if (same)
         {
             KeepTop(files, filesTop);

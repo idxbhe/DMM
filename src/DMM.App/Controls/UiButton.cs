@@ -7,7 +7,7 @@ internal enum ButtonKind { Primary, Secondary, Subtle, Icon }
 
 internal sealed class UiButton : Button
 {
-    private ToolTip? toolTip;
+    private ThemedToolTip? toolTip;
     private bool hover;
     private bool pressed;
 
@@ -27,7 +27,7 @@ internal sealed class UiButton : Button
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         if (tip != null)
         {
-            toolTip = new ToolTip();
+            toolTip = new ThemedToolTip();
             toolTip.SetToolTip(this, tip);
         }
         if (kind == ButtonKind.Icon)

@@ -48,7 +48,13 @@ internal sealed partial class AutoHeightRichText : RichTextBox
     // the page scrolls, not this box
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        if (Parent is ScrollableControl parent)
+        if (Parent is StackPanel stack)
+        {
+            stack.ScrollBy(-e.Delta * 0.75);
+            if (e is HandledMouseEventArgs handled)
+                handled.Handled = true;
+        }
+        else if (Parent is ScrollableControl parent)
         {
             int y = -parent.AutoScrollPosition.Y - e.Delta;
             parent.AutoScrollPosition = new Point(0, Math.Max(0, y));

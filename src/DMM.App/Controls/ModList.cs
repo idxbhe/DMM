@@ -1,4 +1,4 @@
-// Mod rows drawn as cards with switch, status and actions
+// Mod rows drawn as cards with switch, status, actions, thin scrollbar and smooth scrolling
 using System.Drawing.Drawing2D;
 
 namespace DMM.App;
@@ -21,15 +21,27 @@ internal sealed class ModRow
     public override string ToString() => Title;
 }
 
-internal sealed class ModList : ListBox
+internal sealed class ModList : Control
 {
     private const string DragFormat = "DMM.ModRowKey";
-    private readonly ToolTip tip = new();
+
+    private readonly List<ModRow> items = [];
+    private readonly HashSet<int> selectedIndices = [];
+    private readonly ThemedToolTip tip = new();
+    private readonly ThinScrollBar scrollBar = new();
+    private readonly System.Windows.Forms.Timer scrollTimer = new() { Interval = 15 };
+
+    private int activeIndex = -1;
+    private int anchorIndex = -1;
+    private double scrollY;
+    private double targetScrollY;
+    private string lastTip = "";
     private int hover = -1;
     private int dropInsert = -1;
     private Point dragFrom;
     private int collapseTo = -1; // a plain click on one of several selected rows: select only it on release, unless it became a drag
     private int dragIndex = -1;
+    private int itemHeight;
 
     public bool AllowReorder
     {
@@ -73,6 +85,10 @@ internal sealed class ModList : ListBox
         }
     }
 
+    /// <summary>Ctrl+click and Shift+click select several rows.</summary>
+    public bool MultiSelect { get; init; }
+
+    public event EventHandler? SelectedIndexChanged;
     public event Action<ModRow>? ToggleClicked;
     public event Action<ModRow>? ActionClicked;
     public event Action<ModRow>? RowActivated;
@@ -81,31 +97,27 @@ internal sealed class ModList : ListBox
 
     public ModList()
     {
-        DrawMode = DrawMode.OwnerDrawFixed;
-        BorderStyle = BorderStyle.None;
-        IntegralHeight = false;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
         AllowDrop = true;
+        TabStop = true;
         BackColor = Theme.Surface;
         ForeColor = Theme.Text;
         Font = Theme.Body;
-        ItemHeight = RowHeight();
-        // this list's own repaints (hover, drop line, switches) skip the background clear: every row paints all of itself
-        SetStyle(ControlStyles.Opaque, true);
+        itemHeight = RowHeight();
+        scrollTimer.Tick += OnScrollTick;
     }
 
     private int RowHeight() => Math.Min(255, Theme.Scale(this, Theme.Compact ? 34 : 60));
+    private int ContentHeight => items.Count * itemHeight;
+    private int MaxScroll => Math.Max(0, ContentHeight - ClientSize.Height);
+    private int ContentWidth => Math.Max(0, ClientSize.Width - (scrollBar.IsVisible(ContentHeight, ClientSize.Height) ? scrollBar.TrackWidth(this) : 0));
 
-    public ModRow? SelectedRow => SelectedItem as ModRow;
+    public ModRow? SelectedRow => activeIndex >= 0 && activeIndex < items.Count && selectedIndices.Contains(activeIndex)
+        ? items[activeIndex]
+        : selectedIndices.Count > 0 ? items[selectedIndices.Min()] : null;
 
-    /// <summary>Ctrl+click and Shift+click select several rows.</summary>
-    public bool MultiSelect
-    {
-        get => SelectionMode == SelectionMode.MultiExtended;
-        init => SelectionMode = value ? SelectionMode.MultiExtended : SelectionMode.One;
-    }
-
-    public List<ModRow> SelectedRows => SelectedItems.Cast<ModRow>().ToList();
-    public IEnumerable<ModRow> Rows => Items.Cast<ModRow>();
+    public List<ModRow> SelectedRows => selectedIndices.Order().Where(i => i >= 0 && i < items.Count).Select(i => items[i]).ToList();
+    public IEnumerable<ModRow> Rows => items;
 
     public void SetRows(IReadOnlyList<ModRow> rows, string? selectKey, IReadOnlySet<string>? alsoSelect = null)
     {
@@ -115,24 +127,27 @@ internal sealed class ModList : ListBox
         Refreshing = true;
         try
         {
-            int top = TopIndex;
-            BeginUpdate();
-            Items.Clear();
-            foreach (ModRow row in rows)
-                Items.Add(row);
-            int index = selectKey == null ? -1 : rows.ToList().FindIndex(r => r.Key == selectKey);
-            SelectedIndex = index;
-            if (MultiSelect)
-                for (int i = 0; i < rows.Count; i++)
-                    if (alsoSelect?.Contains(rows[i].Key) == true)
-                        SetSelected(i, true);
-            if (top < Items.Count)
-                TopIndex = top;
-            EndUpdate();
-            // the rows changed: clear the background too, so fewer rows than before leave nothing behind below them
-            SetStyle(ControlStyles.Opaque, false);
+            double keepScroll = targetScrollY;
+            items.Clear();
+            items.AddRange(rows);
+            selectedIndices.Clear();
+            activeIndex = selectKey == null ? -1 : items.FindIndex(r => r.Key == selectKey);
+            if (activeIndex >= 0)
+                selectedIndices.Add(activeIndex);
+            if (MultiSelect && alsoSelect != null)
+            {
+                for (int i = 0; i < items.Count; i++)
+                    if (alsoSelect.Contains(items[i].Key))
+                        selectedIndices.Add(i);
+            }
+            if (activeIndex < 0 && selectedIndices.Count > 0)
+                activeIndex = selectedIndices.Min();
+            anchorIndex = activeIndex;
+            if (hover >= items.Count)
+                hover = -1;
+            scrollY = targetScrollY = Math.Clamp(keepScroll, 0, MaxScroll);
+            scrollTimer.Stop();
             Invalidate();
-            SetStyle(ControlStyles.Opaque, true);
         }
         finally
         {
@@ -142,10 +157,10 @@ internal sealed class ModList : ListBox
 
     private bool Unchanged(IReadOnlyList<ModRow> rows, string? selectKey, IReadOnlySet<string>? alsoSelect)
     {
-        if (rows.Count != Items.Count || SelectedRow?.Key != (selectKey != null && rows.Any(r => r.Key == selectKey) ? selectKey : null))
+        if (rows.Count != items.Count || SelectedRow?.Key != (selectKey != null && rows.Any(r => r.Key == selectKey) ? selectKey : null))
             return false;
         for (int i = 0; i < rows.Count; i++)
-            if (Items[i] is not ModRow old || !Same(old, rows[i]))
+            if (!Same(items[i], rows[i]))
                 return false;
         if (!MultiSelect)
             return true;
@@ -159,31 +174,105 @@ internal sealed class ModList : ListBox
 
     public void SelectKey(string key)
     {
-        int index = Rows.ToList().FindIndex(r => r.Key == key);
+        int index = items.FindIndex(r => r.Key == key);
         if (index >= 0)
         {
-            ClearSelected(); // with multi-select, setting SelectedIndex adds to the selection
-            SelectedIndex = index;
+            SelectOnly(index, ensureVisible: true);
         }
+    }
+
+    private void SelectOnly(int index, bool ensureVisible)
+    {
+        bool changed = selectedIndices.Count != 1 || !selectedIndices.Contains(index) || activeIndex != index;
+        selectedIndices.Clear();
+        if (index >= 0 && index < items.Count)
+            selectedIndices.Add(index);
+        activeIndex = anchorIndex = index;
+        if (ensureVisible)
+            EnsureVisible(index);
+        Invalidate();
+        if (changed)
+            SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void EnsureVisible(int index)
+    {
+        if (index < 0 || index >= items.Count || ClientSize.Height <= 0)
+            return;
+        int top = index * itemHeight;
+        int bottom = top + itemHeight;
+        if (top < targetScrollY)
+            SetScrollImmediate(top);
+        else if (bottom > targetScrollY + ClientSize.Height)
+            SetScrollImmediate(bottom - ClientSize.Height);
+    }
+
+    private void SetScrollImmediate(double value)
+    {
+        double clamped = Math.Clamp(value, 0, MaxScroll);
+        scrollTimer.Stop();
+        if (Math.Abs(scrollY - clamped) < 0.01 && Math.Abs(targetScrollY - clamped) < 0.01)
+            return;
+        scrollY = targetScrollY = clamped;
+        Invalidate();
+    }
+
+    private void ScrollBySmooth(double deltaPixels)
+    {
+        int max = MaxScroll;
+        if (max <= 0)
+            return;
+        targetScrollY = Math.Clamp(targetScrollY + deltaPixels, 0, max);
+        if (!scrollTimer.Enabled)
+            scrollTimer.Start();
+    }
+
+    private void OnScrollTick(object? sender, EventArgs e)
+    {
+        double diff = targetScrollY - scrollY;
+        if (Math.Abs(diff) < 0.6)
+        {
+            scrollY = targetScrollY;
+            scrollTimer.Stop();
+        }
+        else
+        {
+            scrollY += diff * 0.3;
+        }
+        if (!scrollBar.IsDragging)
+        {
+            Point cursor = PointToClient(Cursor.Position);
+            if (ClientRectangle.Contains(cursor))
+                UpdateHover(Hit(cursor).Index, invalidate: false);
+        }
+        Invalidate();
     }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
-        ItemHeight = RowHeight();
+        itemHeight = RowHeight();
+        SetScrollImmediate(targetScrollY);
+        Invalidate();
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
+        scrollY = Math.Clamp(scrollY, 0, MaxScroll);
+        targetScrollY = Math.Clamp(targetScrollY, 0, MaxScroll);
         Invalidate();
     }
 
+    protected override bool IsInputKey(Keys keyData) =>
+        (keyData & Keys.KeyCode) is Keys.Up or Keys.Down or Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End || base.IsInputKey(keyData);
+
     // row geometry
     private int Inset => Theme.Scale(this, Theme.Compact ? 4 : 6);
+    private Rectangle RowBounds(int index) => new(0, index * itemHeight - (int)Math.Round(scrollY), ContentWidth, itemHeight);
     private Rectangle Card(Rectangle item) => Theme.Compact
-        ? new(item.X + Inset, item.Y + Theme.Scale(this, 1), item.Width - Inset * 2, item.Height - Theme.Scale(this, 2))
-        : new(item.X + Inset, item.Y + Theme.Scale(this, 2), item.Width - Inset * 2, item.Height - Theme.Scale(this, 4));
+        ? new(item.X + Inset, item.Y + Theme.Scale(this, 1), Math.Max(0, item.Width - Inset * 2), item.Height - Theme.Scale(this, 2))
+        : new(item.X + Inset, item.Y + Theme.Scale(this, 2), Math.Max(0, item.Width - Inset * 2), item.Height - Theme.Scale(this, 4));
     private int GripWidth => AllowReorder ? Theme.Scale(this, Theme.Compact ? 16 : 20) : 0;
 
     private RectangleF SwitchBounds(Rectangle card)
@@ -204,22 +293,29 @@ internal sealed class ModList : ListBox
         return new Rectangle(card.Right - Theme.Scale(this, Theme.Compact ? 6 : 10) - width, card.Y + (card.Height - height) / 2, width, height);
     }
 
-    // straight onto the list's graphics: text drawn into an off-screen bitmap lost its ClearType smoothing and looked rough
-    protected override void OnDrawItem(DrawItemEventArgs e)
+    protected override void OnPaint(PaintEventArgs e)
     {
-        if (e.Index < 0 || e.Index >= Items.Count || Items[e.Index] is not ModRow row)
-            return;
-        DrawRow(e.Graphics, e.Bounds, e.Index, e.State, row);
-    }
-
-    private void DrawRow(Graphics g, Rectangle bounds, int index, DrawItemState state, ModRow row)
-    {
+        Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var back = new SolidBrush(BackColor))
-            g.FillRectangle(back, bounds);
+            g.FillRectangle(back, ClientRectangle);
 
+        if (items.Count > 0 && itemHeight > 0)
+        {
+            int first = Math.Max(0, (int)(scrollY / itemHeight));
+            int last = Math.Min(items.Count - 1, (int)((scrollY + ClientSize.Height) / itemHeight) + 1);
+            for (int i = first; i <= last; i++)
+                DrawRow(g, RowBounds(i), i, selectedIndices.Contains(i), items[i]);
+        }
+
+        scrollBar.Paint(g, this, ContentHeight, ClientSize.Height, scrollY);
+    }
+
+    private void DrawRow(Graphics g, Rectangle bounds, int index, bool selected, ModRow row)
+    {
         Rectangle card = Card(bounds);
-        bool selected = (state & DrawItemState.Selected) != 0;
+        if (card.Width <= 0 || card.Height <= 0)
+            return;
         float radius = Theme.Scale(this, Theme.Compact ? 4 : 6);
         if (selected)
             Theme.FillRounded(g, Theme.Selected, card, radius);
@@ -289,7 +385,7 @@ internal sealed class ModList : ListBox
                     int gap = Theme.Scale(this, 8);
                     int titleWidth = TextRenderer.MeasureText(g, row.Title, Theme.Strong, Size.Empty, TextFormatFlags.NoPadding).Width;
                     int subAvail = avail - titleWidth - gap;
-                    if (subAvail >= Theme.Scale(this, 56))
+                    if (subAvail >= Theme.Scale(this, 48))
                     {
                         TextRenderer.DrawText(g, row.Title, Theme.Strong, new Rectangle(x, card.Y, titleWidth, card.Height), titleColor, line | TextFormatFlags.VerticalCenter);
                         TextRenderer.DrawText(g, row.Subtitle, Theme.Small, new Rectangle(x + titleWidth + gap, card.Y, subAvail, card.Height), Theme.Muted, line | TextFormatFlags.VerticalCenter);
@@ -314,7 +410,7 @@ internal sealed class ModList : ListBox
                 TextRenderer.DrawText(g, row.Subtitle, Theme.Small, new Rectangle(x, top + titleHeight + Theme.Scale(this, 2), right - x, subHeight), Theme.Muted, line);
         }
 
-        if (dropInsert == index || (dropInsert == Items.Count && index == Items.Count - 1))
+        if (dropInsert == index || (dropInsert == items.Count && index == items.Count - 1))
         {
             int y = dropInsert == index ? bounds.Top : bounds.Bottom - Theme.Scale(this, 3);
             Theme.FillRounded(g, Theme.Accent, new RectangleF(card.X, y, card.Width, Theme.Scale(this, 3)), Theme.Scale(this, 2));
@@ -331,35 +427,92 @@ internal sealed class ModList : ListBox
 
     private (int Index, Rectangle Card) Hit(Point p)
     {
-        int index = IndexFromPoint(p);
-        if (index < 0 || index >= Items.Count)
+        if (p.X < 0 || p.X >= ContentWidth || p.Y < 0 || p.Y >= ClientSize.Height || itemHeight <= 0)
             return (-1, Rectangle.Empty);
-        return (index, Card(GetItemRectangle(index)));
+        int index = (int)Math.Floor((p.Y + scrollY) / itemHeight);
+        if (index < 0 || index >= items.Count)
+            return (-1, Rectangle.Empty);
+        return (index, Card(RowBounds(index)));
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        int lines = SystemInformation.MouseWheelScrollLines;
+        double step = lines > 0 ? itemHeight * Math.Min(lines, 3) : ClientSize.Height * 0.85;
+        ScrollBySmooth(-e.Delta / 120.0 * step);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        Focus();
         dragIndex = -1;
-        collapseTo = -1; // left over when a held-back press was released outside the list
+        collapseTo = -1;
         if (e.Button != MouseButtons.Left)
             return;
+        if (scrollBar.OnMouseDown(this, e.Location, ContentHeight, ClientSize.Height, scrollY, SetScrollImmediate))
+            return;
+
         (int index, Rectangle card) = Hit(e.Location);
         if (index < 0)
             return;
-        var row = (ModRow)Items[index];
-        if (row.Enabled != null && RectangleF.Inflate(SwitchBounds(card), 4, 6).Contains(e.Location))
+        ModRow row = items[index];
+        bool onSwitch = row.Enabled != null && RectangleF.Inflate(SwitchBounds(card), 4, 6).Contains(e.Location);
+        bool onAction = row.Action != null && ActionBounds(card, row).Contains(e.Location);
+
+        if (onSwitch)
         {
+            if (!(MultiSelect && ModifierKeys == Keys.None && selectedIndices.Count > 1 && selectedIndices.Contains(index)))
+                SelectOnly(index, ensureVisible: false);
             if (!locked)
                 ToggleClicked?.Invoke(row);
             return;
         }
-        if (row.Action != null && ActionBounds(card, row).Contains(e.Location))
+        if (onAction)
         {
+            SelectOnly(index, ensureVisible: false);
             if (!locked)
                 ActionClicked?.Invoke(row);
             return;
         }
+
+        bool ctrl = (ModifierKeys & Keys.Control) != 0;
+        bool shift = (ModifierKeys & Keys.Shift) != 0;
+        if (MultiSelect && !ctrl && !shift && selectedIndices.Count > 1 && selectedIndices.Contains(index))
+        {
+            // hold back collapsing multi-selection so the whole selection can be dragged
+            Capture = true;
+            dragIndex = collapseTo = index;
+            dragFrom = e.Location;
+            return;
+        }
+
+        if (MultiSelect && shift && anchorIndex >= 0 && anchorIndex < items.Count)
+        {
+            if (!ctrl)
+                selectedIndices.Clear();
+            int start = Math.Min(anchorIndex, index), end = Math.Max(anchorIndex, index);
+            for (int i = start; i <= end; i++)
+                selectedIndices.Add(i);
+            activeIndex = index;
+            Invalidate();
+            SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+        }
+        else if (MultiSelect && ctrl)
+        {
+            if (!selectedIndices.Remove(index))
+                selectedIndices.Add(index);
+            activeIndex = selectedIndices.Contains(index) ? index : (selectedIndices.Count > 0 ? selectedIndices.Min() : -1);
+            anchorIndex = index;
+            Invalidate();
+            SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+        }
+        else
+        {
+            SelectOnly(index, ensureVisible: false);
+        }
+
         dragIndex = index;
         dragFrom = e.Location;
     }
@@ -367,53 +520,26 @@ internal sealed class ModList : ListBox
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (scrollBar.OnMouseUp(this))
+            return;
         dragIndex = -1;
-        if (collapseTo >= 0 && collapseTo < Items.Count)
-        {
-            ClearSelected();
-            SelectedIndex = collapseTo;
-        }
+        if (collapseTo >= 0 && collapseTo < items.Count)
+            SelectOnly(collapseTo, ensureVisible: false);
         collapseTo = -1;
         Capture = false;
-    }
-
-    // ListBox collapses the selection to the clicked row on mouse down; held back so a multi-row selection can be dragged
-    protected override void WndProc(ref Message m)
-    {
-        if (m.Msg is 0x0201 or 0x0203 && !locked && ModifierKeys == Keys.None && SelectedIndices.Count > 1) // WM_LBUTTONDOWN, WM_LBUTTONDBLCLK
-        {
-            var p = new Point((short)(m.LParam.ToInt64() & 0xFFFF), (short)((m.LParam.ToInt64() >> 16) & 0xFFFF));
-            (int index, Rectangle card) = Hit(p);
-            var row = index >= 0 ? (ModRow)Items[index] : null;
-            bool onSwitch = row?.Enabled != null && RectangleF.Inflate(SwitchBounds(card), 4, 6).Contains(p);
-            bool onControl = row != null && (onSwitch || (row.Action != null && ActionBounds(card, row).Contains(p)));
-            // a switch on a multi-row selection applies to all of them; keep the selection
-            if (onSwitch && GetSelected(index))
-            {
-                Focus();
-                ToggleClicked?.Invoke(row!);
-                return;
-            }
-            if (m.Msg == 0x0201 && AllowReorder && row != null && GetSelected(index) && !onControl)
-            {
-                Focus();
-                Capture = true;
-                dragIndex = collapseTo = index;
-                dragFrom = p;
-                return;
-            }
-        }
-        base.WndProc(ref m);
     }
 
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
+        if (e.Button != MouseButtons.Left)
+            return;
         (int index, Rectangle card) = Hit(e.Location);
         if (index < 0)
             return;
-        var row = (ModRow)Items[index];
-        bool onControl = (row.Enabled != null && SwitchBounds(card).Contains(e.Location)) || (row.Action != null && ActionBounds(card, row).Contains(e.Location));
+        ModRow row = items[index];
+        bool onControl = (row.Enabled != null && RectangleF.Inflate(SwitchBounds(card), 4, 6).Contains(e.Location))
+                         || (row.Action != null && ActionBounds(card, row).Contains(e.Location));
         if (!onControl)
             RowActivated?.Invoke(row);
     }
@@ -421,23 +547,22 @@ internal sealed class ModList : ListBox
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        int index = Hit(e.Location).Index;
-        if (index != hover)
+        if (scrollBar.OnMouseMove(this, e.Location, ContentHeight, ClientSize.Height, SetScrollImmediate))
         {
-            int old = hover;
-            hover = index;
-            InvalidateRow(old);
-            InvalidateRow(hover);
-            tip.SetToolTip(this, index >= 0 ? RowTip((ModRow)Items[index]) : "");
+            UpdateHover(-1);
+            return;
         }
+        UpdateHover(Hit(e.Location).Index);
         if (AllowReorder && !locked && dragIndex >= 0 && e.Button == MouseButtons.Left &&
             (Math.Abs(e.X - dragFrom.X) > SystemInformation.DragSize.Width || Math.Abs(e.Y - dragFrom.Y) > SystemInformation.DragSize.Height))
         {
-            var row = (ModRow)Items[dragIndex];
+            ModRow row = items[dragIndex];
+            int sourceIndex = dragIndex;
             dragIndex = collapseTo = -1;
             Capture = false;
+            UpdateTip("");
             // a selected row drags the whole selection, in list order
-            IEnumerable<string> keys = GetSelected(Items.IndexOf(row)) ? SelectedRows.Select(r => r.Key) : [row.Key];
+            IEnumerable<string> keys = selectedIndices.Contains(sourceIndex) ? SelectedRows.Select(r => r.Key) : [row.Key];
             var data = new DataObject();
             data.SetData(DragFormat, string.Join("\n", keys));
             DoDragDrop(data, DragDropEffects.Move);
@@ -448,30 +573,93 @@ internal sealed class ModList : ListBox
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        int old = hover;
-        hover = -1;
-        InvalidateRow(old);
+        scrollBar.OnMouseLeave(this);
+        UpdateHover(-1);
+    }
+
+    private void UpdateHover(int index, bool invalidate = true)
+    {
+        if (index == hover)
+            return;
+        hover = index;
+        if (invalidate)
+            Invalidate();
+        UpdateTip(index >= 0 && index < items.Count ? RowTip(items[index]) : "");
+    }
+
+    private void UpdateTip(string text)
+    {
+        if (text == lastTip)
+            return;
+        lastTip = text;
+        tip.Hide(this);
+        tip.SetToolTip(this, text);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.Handled)
+            return;
         if (e.KeyCode == Keys.Space && !locked && SelectedRow is { Enabled: not null } row)
         {
             ToggleClicked?.Invoke(row);
             e.Handled = true;
+            return;
         }
-        else if (e.KeyCode == Keys.Enter && SelectedRow is { } selected)
+        if (e.KeyCode == Keys.Enter && SelectedRow is { } selected)
         {
             RowActivated?.Invoke(selected);
             e.Handled = true;
+            return;
         }
-    }
+        if (items.Count == 0)
+            return;
+        if (e.Control && e.KeyCode == Keys.A && MultiSelect)
+        {
+            selectedIndices.Clear();
+            for (int i = 0; i < items.Count; i++)
+                selectedIndices.Add(i);
+            if (activeIndex < 0)
+                activeIndex = 0;
+            Invalidate();
+            SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+            return;
+        }
 
-    private void InvalidateRow(int index)
-    {
-        if (index >= 0 && index < Items.Count)
-            Invalidate(GetItemRectangle(index));
+        int pageStep = Math.Max(1, ClientSize.Height / Math.Max(1, itemHeight) - 1);
+        int current = activeIndex >= 0 ? activeIndex : 0;
+        int next = e.KeyCode switch
+        {
+            Keys.Up => Math.Max(0, current - 1),
+            Keys.Down => Math.Min(items.Count - 1, current + 1),
+            Keys.PageUp => Math.Max(0, current - pageStep),
+            Keys.PageDown => Math.Min(items.Count - 1, current + pageStep),
+            Keys.Home => 0,
+            Keys.End => items.Count - 1,
+            _ => -1,
+        };
+        if (next < 0)
+            return;
+        if (MultiSelect && e.Shift)
+        {
+            if (anchorIndex < 0)
+                anchorIndex = current;
+            selectedIndices.Clear();
+            int start = Math.Min(anchorIndex, next), end = Math.Max(anchorIndex, next);
+            for (int i = start; i <= end; i++)
+                selectedIndices.Add(i);
+            activeIndex = next;
+            EnsureVisible(next);
+            Invalidate();
+            SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+        }
+        else
+        {
+            SelectOnly(next, ensureVisible: true);
+        }
+        e.Handled = true;
     }
 
     protected override void OnDragEnter(DragEventArgs e)
@@ -487,19 +675,22 @@ internal sealed class ModList : ListBox
         if (e.Effect != DragDropEffects.Move)
             return;
         Point p = PointToClient(new Point(e.X, e.Y));
-        int index = IndexFromPoint(p);
-        int insert = Items.Count;
-        if (index >= 0 && index < Items.Count)
+        int insert = items.Count;
+        if (items.Count > 0 && itemHeight > 0)
         {
-            Rectangle r = GetItemRectangle(index);
-            insert = p.Y > r.Top + r.Height / 2 ? index + 1 : index;
+            double docY = p.Y + scrollY;
+            int index = (int)Math.Floor(docY / itemHeight);
+            if (index < 0)
+                insert = 0;
+            else if (index < items.Count)
+                insert = docY - index * itemHeight > itemHeight / 2.0 ? index + 1 : index;
         }
         // scroll while dragging near the edges
-        int edge = ItemHeight / 2;
-        if (p.Y < edge && TopIndex > 0)
-            TopIndex--;
-        else if (p.Y > ClientSize.Height - edge && TopIndex < Items.Count - 1)
-            TopIndex++;
+        int edge = itemHeight / 2;
+        if (p.Y < edge && scrollY > 0)
+            SetScrollImmediate(scrollY - itemHeight * 0.5);
+        else if (p.Y > ClientSize.Height - edge && scrollY < MaxScroll)
+            SetScrollImmediate(scrollY + itemHeight * 0.5);
         SetDropInsert(insert);
     }
 
@@ -546,16 +737,17 @@ internal sealed class ModList : ListBox
     {
         if (insert == dropInsert)
             return;
-        int old = dropInsert;
         dropInsert = insert;
-        foreach (int i in new[] { old - 1, old, insert - 1, insert })
-            InvalidateRow(i);
+        Invalidate();
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
+            scrollTimer.Dispose();
             tip.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
