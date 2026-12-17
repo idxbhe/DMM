@@ -1,0 +1,96 @@
+name: Windows release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Check release version
+        run: |
+          $version = dotnet msbuild src/DMM.App/DMM.App.csproj -nologo -getProperty:Version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Expected a three-part version in Directory.Build.props, got '$version'."
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME must match the project version v$version."
+          }
+          "DMM_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build solution
+        run: dotnet build DMM.sln --configuration Release --nologo
+      - name: Run regression tests
+        run: dotnet run --project tests/DMM.Tests --configuration Release --no-build
+
+      - name: Package GUI and CLI for Windows x64
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'DMM'
+          New-Item -ItemType Directory -Path $package | Out-Null
+          foreach ($project in 'DMM.App', 'DMM.Cli') {
+            dotnet publish "src/$project" -c Release -r win-x64 --self-contained false -p:DebugType=None -p:DebugSymbols=false -o $package
+            if ($LASTEXITCODE -ne 0) { throw "Failed to publish $project." }
+          }
+          Copy-Item "$package/dmm-cli.exe" "$package/DMM.com"
+          Copy-Item README.md, CHANGELOG.md, LICENSE, THIRD-PARTY-NOTICES.md -Destination $package
+          Copy-Item docs -Destination $package -Recurse
+          New-Item -ItemType Directory -Path dist | Out-Null
+          $archive = "DMM-v$env:DMM_VERSION-win-x64.zip"
+          Compress-Archive -Path "$package/*" -DestinationPath "dist/$archive" -CompressionLevel Optimal
+          $hash = (Get-FileHash "dist/$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $archive" | Set-Content "dist/$archive.sha256" -Encoding ascii
+
+      - name: Smoke test the extracted release
+        run: |
+          $unpacked = Join-Path $env:RUNNER_TEMP 'DMM-check'
+          Expand-Archive -Path "dist/DMM-v$env:DMM_VERSION-win-x64.zip" -DestinationPath $unpacked
+          foreach ($file in 'DMM.exe', 'DMM.dll', 'DMM.runtimeconfig.json', 'DMM.deps.json', 'DMM.Core.dll', 'docs/README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') {
+            if (!(Test-Path "$unpacked/$file" -PathType Leaf)) { throw "Missing $file in the release." }
+          }
+          foreach ($launcher in 'dmm-cli.exe', 'DMM.com') {
+            $version = & "$unpacked/$launcher" --version
+            if ($LASTEXITCODE -ne 0 -or $version -cne "DMM $env:DMM_VERSION") { throw "Unexpected $launcher version '$version'." }
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: DMM-win-x64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: DMM-win-x64
+      - name: Verify checksum and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="DMM-${GITHUB_REF_NAME}-win-x64.zip"
+          sha256sum --check "$archive.sha256"
+          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "Diamond Mod Manager $GITHUB_REF_NAME" \
+            --notes 'Windows x64. Requires the .NET 10 Desktop Runtime. Extract the entire ZIP and run DMM.exe or dmm-cli.exe.'
