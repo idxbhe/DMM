@@ -117,6 +117,8 @@ internal sealed class CliApp(TextWriter stdout, TextWriter stderr, string? defau
                 afterDoubleDash = true;
                 continue;
             }
+            if (TryParseLockOption(rawArgs, ref i, ctx))
+                continue;
             switch (arg)
             {
                 case "--game":
@@ -165,6 +167,24 @@ internal sealed class CliApp(TextWriter stdout, TextWriter stderr, string? defau
         return remaining;
     }
 
+    private static bool TryParseLockOption(IReadOnlyList<string> args, ref int index, CliContext ctx)
+    {
+        string arg = args[index];
+        if (arg == "--no-wait")
+        {
+            ctx.LockTimeout = TimeSpan.Zero;
+            return true;
+        }
+        if (arg != "--wait" && !arg.StartsWith("--wait=", StringComparison.Ordinal))
+            return false;
+
+        string value = arg == "--wait" ? NextValue(args, ref index, arg) : arg["--wait=".Length..];
+        if (!int.TryParse(value, out int seconds) || seconds < 0)
+            throw new CliUsageException("--wait expects a non-negative whole number of seconds.");
+        ctx.LockTimeout = TimeSpan.FromSeconds(seconds);
+        return true;
+    }
+
     internal static string NextValue(IReadOnlyList<string> args, ref int index, string flag)
     {
         if (index + 1 >= args.Count)
@@ -190,6 +210,8 @@ internal sealed class CliApp(TextWriter stdout, TextWriter stderr, string? defau
                 afterDoubleDash = true;
                 continue;
             }
+            if (TryParseLockOption(args, ref i, ctx))
+                continue;
             bool handled = true;
             switch (arg)
             {
@@ -236,7 +258,7 @@ internal sealed class CliApp(TextWriter stdout, TextWriter stderr, string? defau
         CliUsageException => CliExit.Error,
         ExternalChangeException => CliExit.InvalidState,
         KeyNotFoundException or FileNotFoundException or DirectoryNotFoundException => CliExit.NotFound,
-        IOException io when io.Message.Contains("already running", StringComparison.OrdinalIgnoreCase) => CliExit.Locked,
+        GameLockedException => CliExit.Locked,
         InvalidOperationException op when op.Message.Contains("mgsvtpp.exe", StringComparison.OrdinalIgnoreCase) => CliExit.Locked,
         InvalidOperationException => CliExit.InvalidState,
         _ => CliExit.Error,
@@ -313,6 +335,8 @@ internal sealed class CliApp(TextWriter stdout, TextWriter stderr, string? defau
               --game <dir>       Path to MGS_TPP game folder
               --mods <dir>       Path to Mods folder
               --presets <dir>    Path to Presets folder
+              --wait <seconds>   Wait for the game lock (default 5 seconds)
+              --no-wait          Exit with code 2 immediately if the game lock is busy
               --json             Output structured JSON
               -q, --quiet        Suppress progress and informational output
               -h, --help         Show help (use "dmm <command> --help" for details)

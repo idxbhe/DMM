@@ -359,10 +359,10 @@ internal sealed partial class MainForm
             target = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(full)} ({n}){Path.GetExtension(full)}");
         }
         // copied under a name the scan ignores, then renamed: the folder watcher must not read a half-written file
-        string part = target + ".part";
+        string part = Path.Combine(folder, $"{Guid.NewGuid():N}.part");
         try
         {
-            File.Copy(full, part, overwrite: true);
+            File.Copy(full, part);
             File.Move(part, target);
         }
         catch
@@ -409,12 +409,17 @@ internal sealed partial class MainForm
 
         try
         {
+            using var operation = manager?.BeginOperation("Deleting mod file");
             Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(full, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
             Log.Info($"[Mods folder] Moved {full} to the Recycle Bin");
             Status = $"Moved {fileName} to the Recycle Bin";
             Rescan();
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException)
+        catch (Exception error) when (error is GameLockedException or StateChangedException)
+        {
+            OperationInterrupted(error);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException or InvalidDataException or System.Text.Json.JsonException)
         {
             MessageForm.Info(this, "Couldn't delete file", $"{fileName}: {e.Message}", Tone.Bad);
         }

@@ -20,12 +20,27 @@ Global options can be placed **before or after** the command name. Use `--` to s
 | `--mods <dir>` | Path to the `Mods` folder (defaults to saved `config.json`, then portable `<DMM>\Mods`) |
 | `--presets <dir>` | Path to the `Presets` folder (defaults to portable `<DMM>\Presets`) |
 | `--data <dir>` | Optional folder containing custom `qar_dictionary.txt` / `fpk_dictionary.txt` |
+| `--wait <seconds>` | Wait up to this many whole seconds for the game operation lock (default `5`, minimum `0`) |
+| `--no-wait` | Try the lock once and return exit code `2` if busy (same as `--wait 0`) |
 | `--json` | Emit structured, indented JSON to `stdout` (progress and warnings are suppressed or sent to `stderr`) |
 | `-q`, `--quiet` | Suppress progress and informational output |
 | `-h`, `--help` | Show general help or per-command help (`dmm <command> --help`) |
 | `--version` | Print DMM version |
 
 All `--key <value>` global options also accept `--key=<value>`.
+
+## Smart Sync Lock
+
+You can leave the GUI open while using the CLI. Only one GUI can open a given game folder (`<MGS_TPP>\D-Mod\gui.lock`). GUI operations and CLI commands that access that game take turns using `<MGS_TPP>\D-Mod\dmod.lock`. A command keeps the lock through all its steps, including `--apply`. An idle GUI leaves the operation lock available.
+
+The wait limit only affects lock acquisition. It does not limit how long a command can run. If you specify more than one wait option, the last one wins.
+
+```powershell
+dmm --wait 30 add "D:\Downloads\MyMod.mgsv" --apply
+dmm status --no-wait --json
+```
+
+Daily logs in `<MGS_TPP>\D-Mod\logs\` are separate for the GUI (`dmod_YYYYMMDD.log`) and the CLI (`dmod_cli_YYYYMMDD.log`).
 
 ---
 
@@ -35,7 +50,7 @@ All `--key <value>` global options also accept `--key=<value>`.
 |---|---|---|
 | `0` | `Ok` | Command succeeded |
 | `1` | `Error` | Usage error, unknown option/command, corrupt input, or unexpected failure |
-| `2` | `Locked` | Another DMM instance holds the game lock, or `mgsvtpp.exe` is running |
+| `2` | `Locked` | The game operation lock was still busy when the wait expired, or `mgsvtpp.exe` is running |
 | `3` | `InvalidState` | Game files are in the wrong state (e.g., not set up, external change without `--force`, pending Steam restore, deleting an in-use mod file) |
 | `4` | `NotFound` | Game folder, file, mod name/ID, or preset was not found |
 

@@ -474,6 +474,7 @@ public static class Applier
 
     private static void CopyInto(ManagerState target, ManagerState source)
     {
+        target.Revision = source.Revision;
         target.Applied = source.Applied;
         target.GameDirFiles = new Dictionary<string, ManagedFile>(source.GameDirFiles, StringComparer.OrdinalIgnoreCase);
     }

@@ -2,9 +2,13 @@
 
 ## Common Issues
 
-### "DMM is already running for this game folder" (Exit code `2`)
-DMM acquires an exclusive lock file (`<MGS_TPP>\D-Mod\dmm.lock`) while open so two instances cannot corrupt game archives simultaneously.
-- Close the GUI (`DMM.exe`) before running CLI commands against the same game folder, or wait for the other CLI command to finish.
+### "DMM is already running for this game folder" (CLI exit code `2`)
+Smart Sync Lock allows one operation at a time per game folder. The GUI and CLI share `<MGS_TPP>\D-Mod\dmod.lock` during operations. You can leave an idle GUI open while running CLI commands.
+
+- The CLI waits up to 5 seconds by default. If another operation is still running, retry when it finishes or allow more time with `dmm status --wait 30`.
+- For scripts that should return immediately when busy, use `dmm --no-wait status --json`. Neither wait option interrupts the running operation.
+- If a second GUI cannot open the same game folder, use the existing window. The GUI holds a separate `<MGS_TPP>\D-Mod\gui.lock` while open.
+- Leave both lock files in place. DMM manages them automatically.
 
 ### "MGSV (`mgsvtpp.exe`) is still running" (Exit code `2`)
 MGSV locks `00.dat`, `01.dat`, and `chunk0.dat` while running and can linger in the background for several seconds after closing or crashing.
@@ -44,6 +48,6 @@ Normal `Apply` preserves manual edits you make to a mod's loose files in `MGS_TP
 
 ## Logs & Diagnostics
 
-- Daily logs are written to `<MGS_TPP>\D-Mod\logs\`.
+- Daily logs are written to `<MGS_TPP>\D-Mod\logs\`. The GUI writes `dmod_YYYYMMDD.log` and the CLI writes `dmod_cli_YYYYMMDD.log`.
 - In the GUI, open **Settings > About** (or the **Activity** page) to click **Open log file** or **Copy diagnostics**.
 - When reporting an issue, include the log file from the day the problem occurred.

@@ -9,12 +9,25 @@ public enum LogLevel { Info, Warning, Error, Debug }
 public static class Log
 {
     private static readonly object Gate = new();
-    private static StreamWriter? writer;
+    private static readonly List<LogSession> sessions = [];
+
+    private sealed class LogSession(string path, StreamWriter writer) : IDisposable
+    {
+        public string Path => path;
+        public StreamWriter Writer => writer;
+
+        public void Dispose()
+        {
+            lock (Gate)
+                if (sessions.Remove(this))
+                    writer.Dispose();
+        }
+    }
 
     /// <summary>Raised for every line, on the logging thread. UI handlers must marshal to their own thread.</summary>
     public static event Action<LogLevel, string>? Line;
 
-    public static string? FilePath { get; private set; }
+    public static string? FilePath { get { lock (Gate) return sessions.LastOrDefault()?.Path; } }
 
     public static string BuildMarker { get; } =
         typeof(Log).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "BuildMarker")?.Value ?? "unknown";
@@ -22,25 +35,22 @@ public static class Log
     public static string Version { get; } = typeof(Log).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
     /// <summary>Starts a log file in folder, named dmod_YYYYMMDD.log, appending.</summary>
-    public static void Open(string folder)
+    public static IDisposable Open(string folder, bool cli = false)
     {
+        Directory.CreateDirectory(folder);
+        string prefix = cli ? "dmod_cli" : "dmod";
+        string path = Path.Combine(folder, $"{prefix}_{DateTime.Now:yyyyMMdd}.log");
+        var writer = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read), new UTF8Encoding(false)) { AutoFlush = true };
+        var session = new LogSession(path, writer);
         lock (Gate)
-        {
-            writer?.Dispose();
-            Directory.CreateDirectory(folder);
-            FilePath = Path.Combine(folder, $"dmod_{DateTime.Now:yyyyMMdd}.log");
-            writer = new StreamWriter(new FileStream(FilePath, FileMode.Append, FileAccess.Write, FileShare.Read), new UTF8Encoding(false)) { AutoFlush = true };
-        }
-        Debug($"DMM {Version} {BuildMarker} log opened");
+            sessions.Add(session);
+        return session;
     }
 
     public static void Close()
     {
         lock (Gate)
-        {
-            writer?.Dispose();
-            writer = null;
-        }
+            sessions.LastOrDefault()?.Dispose();
     }
 
     public static void Info(string message) => Write(LogLevel.Info, message);
@@ -53,7 +63,7 @@ public static class Log
         string tag = level switch { LogLevel.Warning => "WARN ", LogLevel.Error => "ERROR", LogLevel.Debug => "DEBUG", _ => "INFO " };
         string line = $"{DateTime.Now:dd/MM/yyyy HH:mm:ss.fff} {tag} {message}";
         lock (Gate)
-            writer?.WriteLine(line);
+            sessions.LastOrDefault()?.Writer.WriteLine(line);
         Line?.Invoke(level, message);
     }
 }

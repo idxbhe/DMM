@@ -10,7 +10,10 @@ namespace DMM.Core.Engine;
 
 public sealed class DmmManager : IDisposable
 {
-    private readonly FileStream? lockStream;
+    private FileStream? guiLock;
+    private FileStream? operationLock;
+    private IDisposable? logSession;
+    private bool disposed;
     private readonly Dictionary<string, LibraryMod> loaded = new(StringComparer.Ordinal);
 
     public GameLayout Layout { get; }
@@ -19,10 +22,9 @@ public sealed class DmmManager : IDisposable
     public Lazy<QarDictionary> QarDictionary { get; }
     public Lazy<FpkDictionary> FpkDictionary { get; }
 
-    private DmmManager(GameLayout layout, FileStream lockStream, string dataDir)
+    private DmmManager(GameLayout layout, string dataDir)
     {
         Layout = layout;
-        this.lockStream = lockStream;
         Library = new ModLibrary(layout.LibraryDir);
         QarDictionary = new Lazy<QarDictionary>(() =>
         {
@@ -40,27 +42,29 @@ public sealed class DmmManager : IDisposable
     /// Opens a game folder: takes the single-instance lock, finishes any interrupted operation and loads the state.
     /// The dictionaries are built in; a qar_dictionary.txt or fpk_dictionary.txt in dataDir (the program folder by default) replaces them.
     /// </summary>
-    public static DmmManager Open(string gameDir, string? dataDir = null)
+    public static DmmManager Open(string gameDir, string? dataDir = null) =>
+        OpenCommand(gameDir, dataDir, "DMM session", TimeSpan.Zero);
+
+    public static DmmManager OpenCommand(string gameDir, string? dataDir, string operation, TimeSpan timeout) =>
+        OpenSession(gameDir, dataDir, operation, timeout, gui: false);
+
+    public static DmmManager OpenGui(string gameDir, string? dataDir = null) =>
+        OpenSession(gameDir, dataDir, "Opening game", TimeSpan.Zero, gui: true);
+
+    private static DmmManager OpenSession(string gameDir, string? dataDir, string operation, TimeSpan timeout, bool gui)
     {
         var layout = new GameLayout(gameDir);
         if (!layout.LooksLikeGame)
             throw new DirectoryNotFoundException($"{layout.GameDir} doesn't look like the MGSV game folder (it needs mgsvtpp.exe, master\\0\\00.dat, master\\0\\01.dat and master\\chunk0.dat).");
         MoveLegacyStateDir(layout);
         Directory.CreateDirectory(layout.StateDir);
-        FileStream lockStream;
+        var manager = new DmmManager(layout, dataDir ?? AppContext.BaseDirectory);
         try
         {
-            lockStream = new FileStream(layout.LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); // gone when DMM closes
-        }
-        catch (IOException)
-        {
-            throw new IOException("DMM is already running for this game folder.");
-        }
-
-        var manager = new DmmManager(layout, lockStream, dataDir ?? AppContext.BaseDirectory);
-        try
-        {
-            Log.Open(layout.LogDir);
+            if (gui)
+                manager.guiLock = OperationLock.Acquire(layout.GuiLockFile, "GUI", "window open", TimeSpan.Zero, window: true);
+            manager.operationLock = OperationLock.Acquire(layout.LockFile, gui ? "GUI" : "CLI", operation, timeout);
+            manager.logSession = Log.Open(layout.LogDir, cli: !gui);
             Log.Debug($"[Open] {layout.GameDir}, game version {layout.GameVersion()}");
             string? recovered = Journal.Recover(layout);
             if (recovered != null)
@@ -74,6 +78,8 @@ public sealed class DmmManager : IDisposable
             }
             manager.Library.Tidy();
             manager.State = StateStore.Load(layout.StateFile);
+            if (gui)
+                manager.EndOperation();
             return manager;
         }
         catch
@@ -109,6 +115,65 @@ public sealed class DmmManager : IDisposable
         }
     }
 
+    private sealed class GuiOperation(DmmManager manager) : IDisposable
+    {
+        private DmmManager? owner = manager;
+        public void Dispose() => Interlocked.Exchange(ref owner, null)?.EndOperation();
+    }
+
+    private void EndOperation() => Interlocked.Exchange(ref operationLock, null)?.Dispose();
+
+    public IDisposable BeginOperation(string operation)
+    {
+        IDisposable scope = AcquireGuiOperation(operation, out bool changed);
+        if (!changed)
+            return scope;
+        scope.Dispose();
+        throw new StateChangedException();
+    }
+
+    public bool Synchronize()
+    {
+        using var scope = BeginSync(out bool changed);
+        return changed;
+    }
+
+    public IDisposable BeginSync(out bool changed) => AcquireGuiOperation("Refreshing game", out changed);
+
+    private IDisposable AcquireGuiOperation(string operation, out bool changed)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (guiLock == null || operationLock != null)
+            throw new InvalidOperationException("An idle GUI session is required.");
+        operationLock = OperationLock.Acquire(Layout.LockFile, "GUI", operation, TimeSpan.Zero);
+        try
+        {
+            string? recovered = Journal.Recover(Layout);
+            ManagerState? latest = StateStore.Load(Layout.StateFile);
+            changed = recovered != null || latest?.Revision != State?.Revision || latest?.BaselineCreatedUtc != State?.BaselineCreatedUtc;
+            if (changed)
+            {
+                ClearLoadedMods();
+                State = latest;
+            }
+            return new GuiOperation(this);
+        }
+        catch
+        {
+            EndOperation();
+            throw;
+        }
+    }
+
+    private void ClearLoadedMods()
+    {
+        foreach (LibraryMod mod in loaded.Values)
+            mod.Close();
+        loaded.Clear();
+        missingPackages.Clear();
+        packContents.Clear();
+    }
+
     public GameStatus Status() => GameInspector.Inspect(Layout, State);
 
     /// <summary>True when the enabled mods, their order or their packages differ from what was last applied.</summary>
@@ -135,8 +200,7 @@ public sealed class DmmManager : IDisposable
             return;
         Library.ModsFolder = folder;
         // copies already loaded were matched against the old folder
-        loaded.Clear();
-        missingPackages.Clear();
+        ClearLoadedMods();
     }
 
     /// <summary>Library mod by id, cached; null when its library folder is missing or unreadable.</summary>
@@ -618,6 +682,9 @@ public sealed class DmmManager : IDisposable
     /// </summary>
     private void FinishPending()
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (operationLock == null)
+            throw new InvalidOperationException("Start a game operation before changing the load order or game files.");
         if (!File.Exists(Layout.JournalFile))
             return;
         string? recovered = Journal.Recover(Layout);
@@ -642,7 +709,7 @@ public sealed class DmmManager : IDisposable
 
     private void ReloadState()
     {
-        loaded.Clear();
+        ClearLoadedMods();
         try { State = StateStore.Load(Layout.StateFile); }
         catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
         {
@@ -684,8 +751,19 @@ public sealed class DmmManager : IDisposable
 
     public void Dispose()
     {
-        lockStream?.Dispose();
-        Log.Close();
+        if (disposed)
+            return;
+        disposed = true;
+        try
+        {
+            ClearLoadedMods();
+            logSession?.Dispose();
+        }
+        finally
+        {
+            EndOperation();
+            guiLock?.Dispose();
+        }
     }
 }
 

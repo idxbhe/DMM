@@ -21,7 +21,8 @@ internal sealed partial class MainForm : Form
     private ConflictReport? potentialConflicts;
     private List<ModSource> available = [];
     private List<ModSourceError> unreadable = [];
-    private bool busy;
+    private bool working;
+    private bool busy => working || externalBusy || syncing;
     private string page = PageOrder;
 
     // frame
@@ -228,6 +229,9 @@ internal sealed partial class MainForm : Form
         int footerHeight = Theme.Small.Height + Theme.Scale(this, Theme.Compact ? 12 : 16);
         var footer = new Panel { Dock = DockStyle.Bottom, Height = footerHeight, Padding = new Padding(side, Theme.Scale(this, 2), 0, Theme.Scale(this, Theme.Compact ? 4 : 6)) };
         footer.Controls.Add(statusLine);
+        lockIndicator.Width = Theme.Scale(this, 280);
+        footer.Controls.Add(lockIndicator);
+        syncTimer.Tick += CheckGameChanges;
 
         main.Controls.Add(pages);
         main.Controls.Add(footer);
@@ -723,7 +727,7 @@ internal sealed partial class MainForm : Form
 
     private void OnClosing(object? sender, FormClosingEventArgs e)
     {
-        if (busy || building)
+        if (working || syncing || building)
         {
             // Windows shutting down: refuse without a dialog; Windows shows the reason given to ShutdownBlock
             e.Cancel = true;
@@ -740,7 +744,7 @@ internal sealed partial class MainForm : Form
             e.Cancel = true;
             return;
         }
-        if (busy || building)
+        if (working || syncing || building)
         {
             e.Cancel = true; // something started while the question was open
             return;
@@ -758,6 +762,8 @@ internal sealed partial class MainForm : Form
     private void OnClosed(object? sender, FormClosedEventArgs e)
     {
         Log.Line -= OnLogLine;
+        StopWatchingGame();
+        syncTimer.Dispose();
         rescanTimer.Dispose();
         gameTimer.Dispose();
         statusTimer.Dispose();

@@ -23,8 +23,10 @@ When two mods change the same file, the lower one in the load order wins.
 - **Mods**: `list [--enabled | --disabled] [--search <q>]`, `folder [--installed | --uninstalled] [--search <q>]`, `add <path...> [--above | --below] [--apply]`, `update [<mod...> | --all] [--from <path>...] [--check] [--above | --below] [--apply]`, `remove (<mod...> | --all) [--apply]`, `enable`/`disable (<mod...> | --all) [--apply]`, `order <mod> (--to <n> | --above <m> | --below <m>) [--apply]`, `conflicts [--all] [--mod <mod>]`, `apply [--force] [--reapply <mod>]`, `delete-file <file...>`
 - **Presets & builder**: `preset <list | save <name> | load <name-or-file> [--use-other-versions] [--apply] | delete <name>>`, `build <folder> [-o <out.mgsv>] [--name ...] [--version ...]`
 - **SnakeBite / MakeBite compatibility**: `sb` (or direct flags `-i`, `-u`, `-c`, `-d`, `-s`, `-x`, `-completeuninstall`) and `makebite <folder> [-o <out.mgsv>]`
-- **Global options**: `--game <dir>`, `--mods <dir>`, `--presets <dir>`, `--json`, `-q`/`--quiet`, `-h`/`--help`, `--version`
-- **Exit codes**: `0` ok, `1` error/usage, `2` locked (DMM or MGSV running), `3` invalid state, `4` not found
+- **Global options**: `--game <dir>`, `--mods <dir>`, `--presets <dir>`, `--wait <seconds>`, `--no-wait`, `--json`, `-q`/`--quiet`, `-h`/`--help`, `--version`
+- **Exit codes**: `0` ok, `1` error/usage, `2` locked (another operation or MGSV running), `3` invalid state, `4` not found
+
+You can keep the GUI open. It refreshes automatically after CLI changes to the same game. The CLI waits up to five seconds for a busy game folder. Use `--wait 30` to wait longer or `--no-wait` to exit immediately if busy.
 
 See [docs/README.md](docs/README.md) for full end-user documentation (GUI guide, CLI reference, offline mod updates, building `.mgsv` packages, and troubleshooting).
 

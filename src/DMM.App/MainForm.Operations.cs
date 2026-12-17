@@ -13,6 +13,7 @@ internal sealed partial class MainForm
     {
         if (busy || building)
             return;
+        StopWatchingGame();
         manager?.Dispose();
         manager = null;
         status = null;
@@ -25,10 +26,19 @@ internal sealed partial class MainForm
         }
         try
         {
-            manager = DmmManager.Open(gameDir);
+            manager = DmmManager.OpenGui(gameDir);
             manager.SetModsFolder(config.ResolvedModsFolder);
             config.GameDir = manager.Layout.GameDir;
             SaveConfig();
+        }
+        catch (GameLockedException error) when (!error.WindowOpen)
+        {
+            waitingForGame = gameDir;
+            retrySyncAt = Environment.TickCount64 + 500;
+            ShowLock(error.Activity);
+            Status = "Waiting to open the game folder...";
+            syncTimer.Start();
+            return;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException
                                        or System.Xml.XmlException or InvalidOperationException)
@@ -40,11 +50,8 @@ internal sealed partial class MainForm
             RefreshView();
             return;
         }
-        RunBusy("Reading game files", () =>
-        {
-            status = manager.Status();
-            _ = manager.QarDictionary.Value;
-        }, () =>
+        WatchGame();
+        RunBusy("Reading game files", () => _ = manager.QarDictionary.Value, () =>
         {
             if (manager?.StartupNote is { } note)
                 MessageForm.Info(this, "Last session was interrupted", note, Tone.Warning);
@@ -69,7 +76,9 @@ internal sealed partial class MainForm
     {
         if (busy || building || manager == null)
             return;
-        busy = true;
+        working = true;
+        lockIndicator.Text = "Locked · GUI";
+        lockIndicator.Visible = true;
         ShutdownBlock.Set(this, $"DMM: {label}. Closing now could leave the game files incomplete.");
         busyBar.Running = true;
         Status = label + "...";
@@ -77,20 +86,26 @@ internal sealed partial class MainForm
         RefreshHeader();
         RefreshSettings();
         Exception? error = null;
+        IDisposable? scope = null;
         try
         {
+            scope = await Task.Run(() => manager.BeginOperation(label));
             await Task.Run(work);
         }
         catch (Exception e)
         {
             // parallel steps wrap their errors; show the first real one
             error = e is AggregateException { InnerExceptions.Count: > 0 } a ? a.Flatten().InnerExceptions[0] : e;
-            Log.Error($"{label} failed: {e}");
+            if (error is not (GameLockedException or StateChangedException))
+                Log.Error($"{label} failed: {e}");
         }
         try
         {
-            status = await Task.Run(() => manager.Status());
-            gameProblem = null;
+            if (scope != null)
+            {
+                status = await Task.Run(() => manager.Status());
+                gameProblem = null;
+            }
         }
         catch (Exception e)
         {
@@ -98,12 +113,20 @@ internal sealed partial class MainForm
             status = null; // not a stale state from before the operation
             (gameProblem, problemDir) = ($"DMM couldn't read the game files ({e.Message}). {manager.Layout.RetailFilesHint} if this keeps happening.", manager.Layout.GameDir);
         }
-        busy = false;
+        working = false;
         ShutdownBlock.Set(this, null);
         busyBar.Running = false;
         UseWaitCursor = false;
+        lockIndicator.Visible = false;
+        if (error is GameLockedException or StateChangedException)
+        {
+            scope?.Dispose();
+            OperationInterrupted(error);
+            return;
+        }
         Status = error == null ? "Ready" : label + " failed";
-        RefreshView();
+        using (scope)
+            RefreshView();
 
         if (error is ExternalChangeException)
         {
@@ -132,7 +155,15 @@ internal sealed partial class MainForm
             return;
         try
         {
+            using var scope = manager!.BeginOperation("Editing load order");
             action();
+            RefreshView();
+            return;
+        }
+        catch (Exception error) when (error is GameLockedException or StateChangedException)
+        {
+            OperationInterrupted(error);
+            return;
         }
         catch (Exception e) when (e is ArgumentException or KeyNotFoundException or IOException or InvalidOperationException or UnauthorizedAccessException
                                        or InvalidDataException or System.Text.Json.JsonException)
@@ -295,10 +326,15 @@ internal sealed partial class MainForm
             return;
         try
         {
+            using var scope = manager.BeginOperation("Launching MGSV");
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(manager.Layout.Exe) { WorkingDirectory = manager.Layout.GameDir, UseShellExecute = true });
             Log.Info("Launched " + manager.Layout.Exe);
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException)
+        catch (Exception error) when (error is GameLockedException or StateChangedException)
+        {
+            OperationInterrupted(error);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             MessageForm.Info(this, "Couldn't start the game", e.Message, Tone.Bad);
         }

@@ -51,7 +51,7 @@ internal static class PresetCommands
         if (args.Count != 1)
             throw new CliUsageException("Usage: dmm preset save <name>");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("preset save");
         if (manager.State == null)
             throw new InvalidOperationException("DMM isn't set up for this game yet.");
         string savedPath = PresetStore.Save(ctx.ResolvedPresetsDir, PresetLoader.FromLoadOrder(manager.State, args[0]));
@@ -90,7 +90,7 @@ internal static class PresetCommands
             throw new CliUsageException("Usage: dmm preset load <name-or-file> [--use-other-versions] [--apply]");
 
         Preset preset = FindPreset(ctx.ResolvedPresetsDir, nameOrPath);
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("preset load", apply);
         if (manager.State == null)
             throw new InvalidOperationException("DMM isn't set up for this game yet.");
 

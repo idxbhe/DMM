@@ -54,7 +54,7 @@ public sealed class Journal(GameLayout layout, string description)
     public void Delete(string path) => data.Ops.Add(new JournalOp { Kind = "delete", Target = path });
 
     public void CommitState(ManagerState state) =>
-        data.Ops.Add(new JournalOp { Kind = "state", Text = JsonSerializer.Serialize(state, StateJsonContext.Default.ManagerState) });
+        data.Ops.Add(new JournalOp { Kind = "state", Text = StateStore.SerializeNext(state) });
 
     public void SyncSnakeBite(string? datHash = null) => data.Ops.Add(new JournalOp { Kind = "snakebite", Text = datHash });
 

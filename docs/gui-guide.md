@@ -17,6 +17,14 @@ At the bottom of the rail sits **Launch MGSV** (which turns into **Close MGSV** 
 
 ---
 
+## Using the GUI and CLI together
+
+Leave DMM open while running commands for the same game folder. During a longer operation, the bottom-right corner shows **Locked** and the active command. Editing pauses until the command finishes. If you open the window during a CLI operation, it waits and opens the game folder automatically.
+
+After a CLI command adds, updates, removes, toggles, or reorders mods, DMM refreshes the load order, details, conflicts, and installed badges. Search and filters stay in place. Clear them if a mod you expect is hidden. Use the same Mods folder in both interfaces to see the same files.
+
+If you run `dmm add` without `--apply`, review **Changes not applied** before launching MGSV. Applying writes all pending changes, including changes you made in the other interface. If DMM detects that a CLI command changed the list while you were confirming an action, it cancels that action. Review the refreshed list before trying again.
+
 ## Load Order Page
 
 The Load Order determines which mods are installed and which mod wins when two mods edit the same file. **Lower mods override higher mods.**

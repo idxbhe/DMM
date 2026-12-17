@@ -34,7 +34,7 @@ internal static class ModCommands
             }
         }
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("list");
         List<LibraryModRef> mods = manager.State?.Mods ?? [];
         var items = new List<ModItemDto>();
         for (int i = 0; i < mods.Count; i++)
@@ -91,17 +91,10 @@ internal static class ModCommands
             }
         }
 
+        using DmmManager? manager = ctx.OpenOptionalManager("folder");
         Dictionary<string, LibraryModRef> installed = new(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            using DmmManager manager = ctx.OpenManager();
-            foreach (LibraryModRef m in manager.State?.Mods ?? [])
-                installed[m.Id] = m;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            // allow inspecting the Mods folder even before --game is configured
-        }
+        foreach (LibraryModRef m in manager?.State?.Mods ?? [])
+            installed[m.Id] = m;
 
         string modsDir = ctx.ResolvedModsDir;
         (List<ModSource> scanned, List<ModSourceError> errors) = ModSources.Scan(modsDir);
@@ -185,7 +178,7 @@ internal static class ModCommands
         if (placeAbove && placeBelow)
             throw new CliUsageException("Use either --above or --below, not both.");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("add", apply);
         if (manager.State == null)
             throw new InvalidOperationException("DMM isn't set up for this game yet. Set up the game files, or take over the SnakeBite install, first.");
 
@@ -263,7 +256,7 @@ internal static class ModCommands
         if (checkOnly && (apply || placeAbove || placeBelow))
             throw new CliUsageException("Cannot combine --check with --apply, --above, or --below.");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager(checkOnly ? "update --check" : "update", apply);
         if (manager.State == null)
             throw new InvalidOperationException("DMM isn't set up for this game yet. Set up the game files, or take over the SnakeBite install, first.");
 
@@ -419,7 +412,7 @@ internal static class ModCommands
         if (all && targets.Count > 0)
             throw new CliUsageException("Use either mod names/IDs or --all, not both.");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("remove", apply);
         if (manager.State == null)
             throw new InvalidOperationException("DMM isn't set up for this game yet. Set up the game files, or take over the SnakeBite install, first.");
         List<string> ids = all
@@ -464,7 +457,7 @@ internal static class ModCommands
         if (all && targets.Count > 0)
             throw new CliUsageException("Use either mod names/IDs or --all, not both.");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager(verb, apply);
         int changedCount;
         if (all)
         {
@@ -526,7 +519,7 @@ internal static class ModCommands
         if (modArg == null || targets != 1)
             throw new CliUsageException("Usage: dmm order <name-or-id> (--to <pos> | --above <other> | --below <other>) [--apply]");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("order", apply);
         string id = manager.ResolveId(modArg);
         List<string> order = manager.State!.Mods.Select(m => m.Id).ToList();
         List<string> updated;
@@ -578,7 +571,7 @@ internal static class ModCommands
             }
         }
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("conflicts");
         ConflictReport report = includeDisabled ? manager.PotentialConflicts() : manager.Conflicts();
         string? filterId = modArg != null ? manager.ResolveId(modArg) : null;
         var names = (manager.State?.Mods ?? []).ToDictionary(m => m.Id, m => m.Name, StringComparer.Ordinal);
@@ -615,6 +608,7 @@ internal static class ModCommands
     {
         if (args.Count == 0)
             throw new CliUsageException("Usage: dmm delete-file <file...>");
+        using DmmManager? manager = ctx.OpenOptionalManager("delete-file");
         string modsDir = Path.GetFullPath(ctx.ResolvedModsDir);
         string modsPrefix = modsDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
@@ -635,18 +629,9 @@ internal static class ModCommands
                 targets.Add(full);
         }
 
-        List<(string Name, string? PackageFile)> usedPackages = [];
-        try
-        {
-            using DmmManager manager = ctx.OpenManager();
-            usedPackages = (manager.State?.Mods ?? [])
-                .Select(m => (m.Name, manager.Mod(m.Id)?.PackageFile))
-                .ToList();
-        }
-        catch (DirectoryNotFoundException)
-        {
-            // allow deleting from the Mods folder before --game is configured
-        }
+        List<(string Name, string? PackageFile)> usedPackages = (manager?.State?.Mods ?? [])
+            .Select(m => (m.Name, manager?.Mod(m.Id)?.PackageFile))
+            .ToList();
 
         foreach (string full in targets)
         {
@@ -692,7 +677,7 @@ internal static class ModCommands
             }
         }
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("apply");
         string? reapplyId = reapplyArg != null ? manager.ResolveId(reapplyArg) : null;
         ApplyResult result = manager.Apply(force: force, reapply: reapplyId, progress: ctx.Progress());
         ApplyDto dto = ToApplyDto(result);
@@ -787,10 +772,10 @@ internal static class ModCommands
             target = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(full)} ({n}){Path.GetExtension(full)}");
         }
         // copied under a name the scan ignores, then renamed: the folder watcher must not read a half-written file
-        string part = target + ".part";
+        string part = Path.Combine(folder, $"{Guid.NewGuid():N}.part");
         try
         {
-            File.Copy(full, part, overwrite: true);
+            File.Copy(full, part);
             File.Move(part, target);
         }
         catch

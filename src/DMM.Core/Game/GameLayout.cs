@@ -40,6 +40,7 @@ public sealed class GameLayout
     public string StateFile => Path.Combine(StateDir, "state.json");
     public string JournalFile => Path.Combine(StateDir, "journal.json");
     public string LockFile => Path.Combine(StateDir, "dmod.lock");
+    public string GuiLockFile => Path.Combine(StateDir, "gui.lock");
     public string LibraryDir => Path.Combine(StateDir, "library");
     public string BaselineDir => Path.Combine(StateDir, "baseline");
     public string BaselineZero => Path.Combine(BaselineDir, "00.dat");

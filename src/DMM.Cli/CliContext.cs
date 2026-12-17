@@ -41,6 +41,7 @@ internal sealed class CliContext
     public string? ModsDir { get; set; }
     public string? PresetsDir { get; set; }
     public string? DataDir { get; set; }
+    public TimeSpan LockTimeout { get; set; } = TimeSpan.FromSeconds(5);
     public bool Json { get; set; }
     public bool Quiet { get; set; }
 
@@ -61,13 +62,34 @@ internal sealed class CliContext
         return Path.GetFullPath(dir);
     }
 
-    public DmmManager OpenManager()
+    public DmmManager OpenManager(string command, bool apply = false)
     {
-        DmmManager manager = DmmManager.Open(ResolveGameDir(), DataDir);
-        manager.SetModsFolder(ResolvedModsDir);
-        if (!Quiet && !Json && manager.StartupNote != null)
-            Err.WriteLine("Note: " + manager.StartupNote);
-        return manager;
+        string operation = apply ? command + " --apply" : command;
+        DmmManager manager = DmmManager.OpenCommand(ResolveGameDir(), DataDir, operation, LockTimeout);
+        try
+        {
+            manager.SetModsFolder(ResolvedModsDir);
+            if (!Quiet && !Json && manager.StartupNote != null)
+                Err.WriteLine("Note: " + manager.StartupNote);
+            return manager;
+        }
+        catch
+        {
+            manager.Dispose();
+            throw;
+        }
+    }
+
+    public DmmManager? OpenOptionalManager(string command)
+    {
+        try
+        {
+            return OpenManager(command);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 
     public Action<string>? Progress() => Quiet || Json ? null : step => Err.WriteLine("  " + step);

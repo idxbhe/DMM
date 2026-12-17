@@ -11,7 +11,7 @@ internal static class GameCommands
         if (args.Count > 0)
             throw new CliUsageException($"Unexpected argument \"{args[0]}\" for status.");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("status");
         GameStatus status = manager.Status();
         int total = manager.State?.Mods.Count ?? 0;
         int enabled = manager.State?.Mods.Count(m => m.Enabled) ?? 0;
@@ -75,7 +75,7 @@ internal static class GameCommands
             }
         }
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("setup");
         ctx.Info("Setting up game files...");
         manager.Setup(keepCopies ?? true);
         string msg = "Game files prepared for mods.";
@@ -91,7 +91,7 @@ internal static class GameCommands
         if (args.Count > 0)
             throw new CliUsageException($"Unexpected argument \"{args[0]}\" for takeover.");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager("takeover");
         ctx.Info("Taking over SnakeBite install...");
         ApplyResult result = manager.TakeOverSnakeBite();
         ApplyDto applyDto = ModCommands.ToApplyDto(result);
@@ -127,7 +127,8 @@ internal static class GameCommands
         if (modes > 1)
             throw new CliUsageException("Use only one of --finish, --cancel, or --over-broken.");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager(finish ? "restore --finish" : cancel ? "restore --cancel"
+            : overBroken ? "restore --over-broken" : "restore");
         string message;
         if (finish)
         {

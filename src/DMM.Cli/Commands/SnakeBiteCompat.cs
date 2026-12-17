@@ -49,7 +49,7 @@ internal static class SnakeBiteCompat
         if (items.Count == 0)
             throw new CliUsageException("No mod files or mod names given.");
 
-        using DmmManager manager = ctx.OpenManager();
+        using DmmManager manager = ctx.OpenManager(uninstallMode ? "snakebite -u" : "snakebite -i", apply: true);
         if (uninstallMode)
         {
             List<string> ids = items.Select(manager.ResolveId).Distinct(StringComparer.Ordinal).ToList();

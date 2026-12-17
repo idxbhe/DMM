@@ -9,6 +9,7 @@ public sealed class ManagerState
     public const int CurrentFormat = 1;
 
     public int Format { get; set; } = CurrentFormat;
+    public long Revision { get; set; }
 
     /// <summary>How the baseline was made: "setup" (from retail) or "snakebite" (adopted from a SnakeBite install).</summary>
     public string BaselineSource { get; set; } = "";
@@ -110,6 +111,12 @@ public static class StateStore
     /// <summary>Crash-safe write (AtomicFile).</summary>
     public static void Save(string path, ManagerState state)
     {
-        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(state, StateJsonContext.Default.ManagerState));
+        AtomicFile.WriteAllText(path, SerializeNext(state));
+    }
+
+    internal static string SerializeNext(ManagerState state)
+    {
+        state.Revision = checked(state.Revision + 1);
+        return JsonSerializer.Serialize(state, StateJsonContext.Default.ManagerState);
     }
 }
