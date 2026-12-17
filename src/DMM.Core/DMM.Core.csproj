@@ -5,7 +5,7 @@
     <RootNamespace>DMM.Core</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <AssemblyMetadata Include="BuildMarker" Value="DMM_V0_9_86" />
+    <AssemblyMetadata Include="BuildMarker" Value="DMM_V$(Version.Replace('.', '_'))" />
     <InternalsVisibleTo Include="DMM.Tests" />
   </ItemGroup>
   <ItemGroup>

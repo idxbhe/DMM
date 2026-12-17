@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0, 18/12/2026
+- Manage mods, presets and game files from the command line. Run `dmm --help` for commands and see `docs/cli-reference.md` for scripting and SnakeBite compatibility.
+- Update installed mods offline from the Mods folder, individually or with Update all. Use `dmm update --check` to preview changes.
+- Leave the desktop app open while using the CLI. The window shows the active operation and refreshes the load order when it finishes.
+- Filter the Mods Folder by installation status and search it independently of the Load Order page.
+
 ## 0.9.86, 15/11/2026
 - New setting "Show file names" (Settings > Mods): lists mods by file name instead of the author's mod name, and sorts by it, on the Load Order and Mods Folder tabs. Search finds file names on both tabs.
 - Mods added from a .zip before 0.9.82 no longer keep their copy in D-Mod: while the .zip is still in the Mods folder, the .mgsv is taken out into the Mods folder and the copy is deleted. Done once on start.
