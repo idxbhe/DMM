@@ -384,6 +384,32 @@ public sealed class DmmManager : IDisposable
     public static ModSource? FindSource(LibraryModRef mod, IEnumerable<ModSource> sources) =>
         sources.FirstOrDefault(s => s.Metadata.Name == mod.Name && s.Metadata.Version == mod.Version);
 
+    /// <summary>The newest candidate in sources with a newer (or different non-lower) version than the installed mod.</summary>
+    public static ModSource? FindUpdate(LibraryModRef mod, IEnumerable<ModSource> sources)
+    {
+        ModSource? newest = sources
+            .Where(s => string.Equals(ModLibrary.MakeId(s.Metadata.Name), mod.Id, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(s => s.ModifiedUtc)
+            .ThenBy(s => s.InnerEntry == null ? 0 : 1)
+            .FirstOrDefault();
+        if (newest == null || newest.Metadata.Version == mod.Version)
+            return null;
+        return Version.TryParse(newest.Metadata.Version, out Version? a) && Version.TryParse(mod.Version, out Version? b) && a < b ? null : newest;
+    }
+
+    /// <summary>All installed mods that have a newer version available in sources.</summary>
+    public List<ModUpdate> FindUpdates(IEnumerable<ModSource> sources)
+    {
+        IReadOnlyList<ModSource> list = sources as IReadOnlyList<ModSource> ?? sources.ToList();
+        var updates = new List<ModUpdate>();
+        foreach (LibraryModRef mod in State?.Mods ?? [])
+        {
+            if (FindUpdate(mod, list) is { } source)
+                updates.Add(new ModUpdate(mod, source));
+        }
+        return updates;
+    }
+
     /// <summary>Files the enabled mods share, in load order: what an apply resolves by order. Read from metadata.xml.</summary>
     public ConflictReport Conflicts() => Scan(Metadata(enabledOnly: true));
 
@@ -662,3 +688,5 @@ public sealed class DmmManager : IDisposable
         Log.Close();
     }
 }
+
+public sealed record ModUpdate(LibraryModRef Mod, ModSource Source);

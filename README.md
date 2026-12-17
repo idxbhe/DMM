@@ -15,6 +15,19 @@ Fresh game files are best. If SnakeBite has been used on the game, DMM offers to
 
 When two mods change the same file, the lower one in the load order wins.
 
+## Command line (CLI)
+
+`dmm-cli.exe` (also shipped as `DMM.com` beside `DMM.exe`, so `dmm` without arguments opens the GUI while `dmm <command>` runs in the terminal) covers DMM's workflows without WinForms:
+
+- **Game**: `status`, `setup [--keep-copies | --no-copies]`, `takeover`, `restore [--finish | --cancel | --over-broken]`
+- **Mods**: `list [--enabled | --disabled] [--search <q>]`, `folder [--installed | --uninstalled] [--search <q>]`, `add <path...> [--above | --below] [--apply]`, `update [<mod...> | --all] [--from <path>...] [--check] [--above | --below] [--apply]`, `remove (<mod...> | --all) [--apply]`, `enable`/`disable (<mod...> | --all) [--apply]`, `order <mod> (--to <n> | --above <m> | --below <m>) [--apply]`, `conflicts [--all] [--mod <mod>]`, `apply [--force] [--reapply <mod>]`, `delete-file <file...>`
+- **Presets & builder**: `preset <list | save <name> | load <name-or-file> [--use-other-versions] [--apply] | delete <name>>`, `build <folder> [-o <out.mgsv>] [--name ...] [--version ...]`
+- **SnakeBite / MakeBite compatibility**: `sb` (or direct flags `-i`, `-u`, `-c`, `-d`, `-s`, `-x`, `-completeuninstall`) and `makebite <folder> [-o <out.mgsv>]`
+- **Global options**: `--game <dir>`, `--mods <dir>`, `--presets <dir>`, `--json`, `-q`/`--quiet`, `-h`/`--help`, `--version`
+- **Exit codes**: `0` ok, `1` error/usage, `2` locked (DMM or MGSV running), `3` invalid state, `4` not found
+
+See [docs/README.md](docs/README.md) for full end-user documentation (GUI guide, CLI reference, offline mod updates, building `.mgsv` packages, and troubleshooting).
+
 ## Uninstalling
 
 Settings > Restore game to retail. Then delete the DMM folder and `MGS_TPP\D-Mod`.

@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\DMM.Core\DMM.Core.csproj" />
+    <ProjectReference Include="..\..\src\DMM.Cli\DMM.Cli.csproj" />
   </ItemGroup>
 </Project>

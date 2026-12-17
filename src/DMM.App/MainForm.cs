@@ -39,12 +39,11 @@ internal sealed partial class MainForm : Form
     };
     private const string PendingText = "Changes not applied";
     private readonly UiButton applyButton = new("Apply changes", ButtonKind.Primary, Theme.IconCheck, "Write the load order to the game files");
+    private readonly UiButton updateAllButton = new("Update all", ButtonKind.Secondary, Theme.IconUpdate, "Update every installed mod that has a newer version in your Mods folder");
     private readonly UiButton addAllButton = new("Add all", ButtonKind.Secondary, Theme.IconAdd, "Add every mod here that isn't in the load order yet");
     private readonly UiButton addFileButton = new("Add file", ButtonKind.Secondary, Theme.IconAdd, "Add a .mgsv or .zip from anywhere (Ctrl+O). It's copied to your Mods folder.");
     private readonly UiButton changeFolderButton = new("Change folder", ButtonKind.Secondary, Theme.IconFolder);
     private readonly UiButton openLogButton = new("Open log file", ButtonKind.Secondary, Theme.IconOpen);
-    private readonly Card searchCard = new();
-    private readonly TextBox searchBox = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Theme.Surface, ForeColor = Theme.Text, Font = Theme.Body, PlaceholderText = "Search mods (Ctrl+F)" };
     private readonly Label statusLine = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Font = Theme.Small, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Panel pages = new() { Dock = DockStyle.Fill };
 
@@ -52,6 +51,7 @@ internal sealed partial class MainForm : Form
     private readonly SplitContainer workspace = new() { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1 };
     private readonly Card orderCard = new() { Dock = DockStyle.Fill };
     private readonly ModList orderList = new() { Dock = DockStyle.Fill, AllowReorder = true, MultiSelect = true };
+    private readonly TextBox orderSearchBox = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Theme.Surface, ForeColor = Theme.Text, Font = Theme.Body, PlaceholderText = "Search load order (Ctrl+F)" };
     private readonly InfoText orderCount = new() { Dock = DockStyle.Fill, AlignRight = true };
     private readonly UiButton upButton = new("", ButtonKind.Icon, Theme.IconUp, "Move up (Ctrl+Up)");
     private readonly UiButton downButton = new("", ButtonKind.Icon, Theme.IconDown, "Move down (Ctrl+Down)");
@@ -66,13 +66,18 @@ internal sealed partial class MainForm : Form
     private readonly Panel orderTop = new() { Dock = DockStyle.Top };
     private readonly Panel libraryTop = new() { Dock = DockStyle.Top, Visible = false };
     private readonly ThemedToolTip orderCountTip = new();
+    private readonly ThemedToolTip libraryCountTip = new();
     private string orderCountLong = "", orderCountShort = "";
+    private string libraryCountLong = "", libraryCountShort = "";
     private readonly Segmented librarySort = new("Name", "Load Order", "Date") { ShowDirection = true };
+    private readonly Segmented libraryFilter = new("All", "Installed", "Not installed");
     private readonly WrapLabel orderEmpty = new("", Theme.Body, Theme.Muted) { Dock = DockStyle.Fill, Centered = true, Visible = false };
 
     private readonly Card libraryCard = new() { Dock = DockStyle.Fill, Visible = false };
     private readonly ModList libraryList = new() { Dock = DockStyle.Fill };
-    private readonly InfoText libraryCount = new() { Dock = DockStyle.Fill };
+    private readonly TextBox librarySearchBox = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Theme.Surface, ForeColor = Theme.Text, Font = Theme.Body, PlaceholderText = "Search mods folder (Ctrl+F)" };
+    private readonly InfoText libraryCount = new() { Dock = DockStyle.Fill, AlignRight = true };
+    private readonly UiButton deleteFileButton = new("", ButtonKind.Icon, Theme.IconDelete, "Delete .mgsv or .zip file from Mods folder (Delete)");
     private readonly UiButton openFolderButton = new("", ButtonKind.Icon, Theme.IconOpen, "Open the mods folder");
     private readonly WrapLabel libraryEmpty = new("", Theme.Body, Theme.Muted) { Dock = DockStyle.Fill, Centered = true, Visible = false };
     private readonly FileSystemWatcher watcher = new() { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.DirectoryName };
@@ -92,8 +97,10 @@ internal sealed partial class MainForm : Form
     private readonly ChipRow modChips = new() { Margin = new Padding(0, 0, 0, 12) };
     private readonly FlowLayoutPanel modActions = new() { WrapContents = true, Margin = new Padding(0, 0, 0, 14) };
     private readonly UiButton detailAdd = new("Add to load order", ButtonKind.Primary, Theme.IconAdd);
+    private readonly UiButton detailUpdate = new("Update", ButtonKind.Primary, Theme.IconUpdate, "Update this mod from the newer file in your Mods folder");
     private readonly UiButton detailToggle = new("Disable", ButtonKind.Secondary);
     private readonly UiButton detailRemove = new("Remove", ButtonKind.Secondary, Theme.IconDelete);
+    private readonly UiButton detailDeleteFile = new("Delete file", ButtonKind.Secondary, Theme.IconDelete, "Move the .mgsv or .zip file to the Recycle Bin");
     private readonly UiButton detailReapply = new("Reapply", ButtonKind.Secondary);
     private readonly UiButton detailShow = new("Show file", ButtonKind.Subtle, Theme.IconFolder);
     private readonly Pivot pivot = new("Overview", "Files", "Conflicts") { Dock = DockStyle.Top };
@@ -174,8 +181,9 @@ internal sealed partial class MainForm : Form
         Disposed += (_, _) =>
         {
             orderCountTip.Dispose();
+            libraryCountTip.Dispose();
             // header buttons of pages not shown are out of the control tree, so the window's Dispose misses them
-            foreach (Control c in new Control[] { addFileButton, addAllButton, changeFolderButton, savePresetButton, buildButton, openLogButton })
+            foreach (Control c in new Control[] { addFileButton, addAllButton, updateAllButton, changeFolderButton, savePresetButton, buildButton, openLogButton })
                 c.Dispose();
         };
     }
@@ -207,46 +215,19 @@ internal sealed partial class MainForm : Form
         infoBar.Margin = new Padding(0, 0, 0, Theme.Scale(this, Theme.Compact ? 8 : 14));
         top.Add(header, infoBar);
         applyButton.Click += (_, _) => RunApply(force: false);
+        updateAllButton.Click += (_, _) => UpdateAll();
         addFileButton.Click += (_, _) => AddFileDialog();
         addAllButton.Click += (_, _) => AddAll();
         changeFolderButton.Click += (_, _) => ChooseModsFolder();
         openLogButton.Click += (_, _) => OpenPath(Log.FilePath);
 
         busyBar.Height = Theme.Scale(this, 3);
-        statusLine.Padding = new Padding(Theme.Scale(this, Theme.Compact ? 10 : 14), 0, side, 0);
+        statusLine.Padding = new Padding(0, 0, side, 0);
         pages.Padding = new Padding(side, 0, side, 0);
 
-        // search at the bottom left: filters both mod lists as you type, Escape clears it
-        int searchHeight = Theme.Body.Height + Theme.Scale(this, Theme.Compact ? 10 : 14);
-        // children kept clear of the rounded border on every side, so they do not paint over its corners
-        int inset = Math.Max(Theme.Scale(this, 3), (searchHeight - searchBox.PreferredHeight) / 2);
-        searchCard.Dock = DockStyle.Left;
-        searchCard.Width = Theme.Scale(this, Theme.Compact ? 230 : 260);
-        searchCard.Padding = new Padding(Theme.Scale(this, 6), inset, Theme.Scale(this, 10), inset);
-        searchCard.Controls.Add(searchBox);
-        searchCard.Controls.Add(new Label { Dock = DockStyle.Left, Width = Theme.Scale(this, 24), Text = Theme.IconSearch, Font = Theme.IconsSmall, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleCenter });
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = searchHeight + Theme.Scale(this, Theme.Compact ? 10 : 14), Padding = new Padding(side, Theme.Scale(this, Theme.Compact ? 4 : 6), 0, Theme.Scale(this, Theme.Compact ? 6 : 8)) };
+        int footerHeight = Theme.Small.Height + Theme.Scale(this, Theme.Compact ? 12 : 16);
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = footerHeight, Padding = new Padding(side, Theme.Scale(this, 2), 0, Theme.Scale(this, Theme.Compact ? 4 : 6)) };
         footer.Controls.Add(statusLine);
-        footer.Controls.Add(searchCard);
-        searchBox.TextChanged += (_, _) =>
-        {
-            string? before = (page == PageLibrary ? libraryList : orderList).SelectedRow?.Key;
-            orderList.AllowReorder = CanReorder;
-            RefreshLoadOrder();
-            RefreshAvailable();
-            upButton.Enabled = downButton.Enabled = CanEdit && page == PageOrder && orderList.SelectedRow != null; // in a filtered view they say why not
-            // the details pane (description, file list) is rebuilt only when filtering changed the selection
-            if ((page == PageLibrary ? libraryList : orderList).SelectedRow?.Key != before)
-                ShowSelection();
-        };
-        searchBox.KeyDown += (_, e) =>
-        {
-            if (e.KeyCode == Keys.Escape)
-            {
-                searchBox.Clear();
-                e.SuppressKeyPress = true;
-            }
-        };
 
         main.Controls.Add(pages);
         main.Controls.Add(footer);
@@ -321,7 +302,17 @@ internal sealed partial class MainForm : Form
             ShowSelection();
         };
         Panel orderBar = Toolbar(null, orderSort, upButton, downButton, removeButton, copyOrderButton);
+        Panel orderSearchBar = BuildSearchBar(orderSearchBox, () =>
+        {
+            string? before = orderList.SelectedRow?.Key;
+            orderList.AllowReorder = CanReorder;
+            RefreshLoadOrder();
+            upButton.Enabled = downButton.Enabled = CanEdit && page == PageOrder && orderList.SelectedRow != null; // in a filtered view they say why not
+            if (page == PageOrder && orderList.SelectedRow?.Key != before)
+                ShowSelection();
+        });
         orderCount.Resize += (_, _) => FitOrderCount();
+        orderCard.Controls.Add(orderSearchBar);
         orderCard.Controls.Add(orderBar);
 
         // mods folder
@@ -330,6 +321,15 @@ internal sealed partial class MainForm : Form
         libraryList.ActionClicked += row => AddSources(row.Tag is ModSource s ? [s] : []);
         libraryList.RowActivated += row => AddSources(row.Action != null && row.Tag is ModSource s ? [s] : []);
         libraryList.FilesDropped += DropFiles;
+        libraryList.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Delete)
+            {
+                DeleteSelectedSourceFile();
+                e.Handled = true;
+            }
+        };
+        deleteFileButton.Click += (_, _) => DeleteSelectedSourceFile();
         openFolderButton.Click += (_, _) => OpenPath(config.ResolvedModsFolder);
         libraryCard.Controls.Add(libraryList);
         libraryCard.Controls.Add(libraryEmpty);
@@ -342,7 +342,15 @@ internal sealed partial class MainForm : Form
             SaveConfig();
             RefreshAvailable();
         };
-        libraryCard.Controls.Add(Toolbar(null, librarySort, openFolderButton));
+        Panel librarySearchBar = BuildSearchBar(librarySearchBox, () =>
+        {
+            string? before = libraryList.SelectedRow?.Key;
+            RefreshAvailable();
+            if (page == PageLibrary && libraryList.SelectedRow?.Key != before)
+                ShowSelection();
+        });
+        libraryCard.Controls.Add(librarySearchBar);
+        libraryCard.Controls.Add(Toolbar(null, librarySort, deleteFileButton, openFolderButton));
 
         // Show Conflicts sits above the load order card, so the toolbar keeps its room in a narrow list
         showConflicts.Dock = DockStyle.Left;
@@ -365,10 +373,20 @@ internal sealed partial class MainForm : Form
         // reads "Disable all" when every mod is on, otherwise "Enable all"
         allOn.Click += (_, _) => Change(() => manager!.SetAllEnabled(allOn.Text == "Enable all"));
         orderCount.BringToFront();
-        // the mods folder count gets the same line above its list
+        // the mods folder filter and count get the same line above its list
         libraryTop.Height = orderTop.Height;
-        libraryTop.Padding = new Padding(Theme.Scale(this, 4), 0, Theme.Scale(this, 10), Theme.Scale(this, 6));
+        libraryTop.Padding = new Padding(Theme.Scale(this, 2), 0, Theme.Scale(this, Theme.Compact ? 6 : 10), Theme.Scale(this, Theme.Compact ? 4 : 6));
+        libraryCount.Resize += (_, _) => FitLibraryCount();
         libraryTop.Controls.Add(libraryCount);
+        libraryTop.Controls.Add(new Panel { Dock = DockStyle.Left, Width = Theme.Scale(this, Theme.Compact ? 10 : 14) });
+        libraryFilter.Dock = DockStyle.Left;
+        libraryFilter.SelectedChanged += _ =>
+        {
+            RefreshAvailable();
+            ShowSelection();
+        };
+        libraryTop.Controls.Add(libraryFilter);
+        libraryCount.BringToFront();
         workspace.Panel1.Controls.Add(orderCard);
         workspace.Panel1.Controls.Add(libraryCard);
         workspace.Panel1.Controls.Add(orderTop);
@@ -425,6 +443,64 @@ internal sealed partial class MainForm : Form
         orderCountTip.SetToolTip(orderCount, text == orderCountLong ? null : orderCountLong);
     }
 
+    private void FitLibraryCount()
+    {
+        int room = libraryCount.ClientSize.Width;
+        string text = TextRenderer.MeasureText(libraryCountLong, libraryCount.Font).Width <= room ? libraryCountLong
+            : TextRenderer.MeasureText(libraryCountShort, libraryCount.Font).Width <= room ? libraryCountShort : "";
+        if (libraryCount.Text != text)
+            libraryCount.Text = text;
+        libraryCountTip.SetToolTip(libraryCount, text == libraryCountLong ? null : libraryCountLong);
+    }
+
+    private Panel BuildSearchBar(TextBox box, Action onChange)
+    {
+        int boxHeight = Theme.Body.Height + Theme.Scale(this, Theme.Compact ? 8 : 12);
+        int inset = Math.Max(Theme.Scale(this, 3), (boxHeight - box.PreferredHeight) / 2);
+        var clear = new Label
+        {
+            Dock = DockStyle.Right,
+            Width = Theme.Scale(this, 22),
+            Text = "\u2715",
+            Font = Theme.Small,
+            ForeColor = Theme.Muted,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Cursor = Cursors.Hand,
+            Visible = false,
+        };
+        clear.Click += (_, _) => { box.Clear(); box.Focus(); };
+        clear.MouseEnter += (_, _) => clear.ForeColor = Theme.Text;
+        clear.MouseLeave += (_, _) => clear.ForeColor = Theme.Muted;
+        box.TextChanged += (_, _) =>
+        {
+            clear.Visible = box.TextLength > 0;
+            onChange();
+        };
+        box.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                box.Clear();
+                e.SuppressKeyPress = true;
+            }
+        };
+
+        var card = new Card
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(Theme.Scale(this, 4), inset, Theme.Scale(this, 6), inset),
+        };
+        card.Controls.Add(box);
+        card.Controls.Add(clear);
+        card.Controls.Add(new Label { Dock = DockStyle.Left, Width = Theme.Scale(this, 24), Text = Theme.IconSearch, Font = Theme.IconsSmall, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleCenter });
+
+        int padX = Theme.Scale(this, 4);
+        int padBottom = Theme.Scale(this, Theme.Compact ? 4 : 6);
+        var host = new Panel { Dock = DockStyle.Top, Height = boxHeight + padBottom, Padding = new Padding(padX, 0, padX, padBottom) };
+        host.Controls.Add(card);
+        return host;
+    }
+
     private Panel Toolbar(Label? text, params Control[] buttons)
     {
         var bar = new Panel { Dock = DockStyle.Top, Height = Theme.Scale(this, Theme.Compact ? 34 : 40), Padding = new Padding(Theme.Scale(this, text == null ? 4 : 10), 0, 0, Theme.Scale(this, Theme.Compact ? 2 : 4)) };
@@ -462,14 +538,16 @@ internal sealed partial class MainForm : Form
             modActions.Margin = new Padding(0, 0, 0, Theme.Scale(this, 8));
         }
         detailsHead.Add(modTitle, modSubtitle, modChips, modActions);
-        foreach (UiButton button in new[] { detailAdd, detailToggle, detailReapply, detailRemove, detailShow })
+        foreach (UiButton button in new[] { detailAdd, detailUpdate, detailToggle, detailReapply, detailRemove, detailDeleteFile, detailShow })
         {
             button.Margin = new Padding(0, 0, Theme.Scale(this, Theme.Compact ? 6 : 8), 0);
             modActions.Controls.Add(button);
         }
         detailAdd.Click += (_, _) => { if (CurrentSource() is { } s) AddSources([s]); };
+        detailUpdate.Click += (_, _) => UpdateSelected();
         detailToggle.Click += (_, _) => { if (CanEdit && CurrentModId() is { } id) SetEnabledWithSelection(id, manager!.State!.Mods.First(m => m.Id == id).Enabled is false); };
         detailRemove.Click += (_, _) => RemoveSelected();
+        detailDeleteFile.Click += (_, _) => DeleteSelectedSourceFile();
         detailReapply.Click += (_, _) =>
         {
             if (!CanEdit || CurrentModId() is not { } id)
@@ -553,9 +631,6 @@ internal sealed partial class MainForm : Form
             nav[PageActivity].Count = null;
             nav.Invalidate();
         }
-        // search filters the two mod lists; the other pages have nothing to search
-        searchCard.Visible = key is PageOrder or PageLibrary;
-        statusLine.Padding = new Padding(searchCard.Visible ? Theme.Scale(this, 14) : 0, 0, statusLine.Padding.Right, 0);
         // one repaint for the whole switch instead of one per control shown or hidden
         using var pause = new RedrawPause(main);
         bool modsPage = key is PageOrder or PageLibrary;
@@ -569,8 +644,8 @@ internal sealed partial class MainForm : Form
 
         (string title, string hint, Control[] actions) = key switch
         {
-            PageOrder => ("Load Order", "Drag to reorder. Lower mods win when files clash.", new Control[] { addFileButton }),
-            PageLibrary => ("Mods Folder", "The .mgsv and .zip files in your Mods folder.", new Control[] { changeFolderButton, addAllButton, addFileButton }),
+            PageOrder => ("Load Order", "Drag to reorder. Lower mods win when files clash.", new Control[] { updateAllButton, addFileButton }),
+            PageLibrary => ("Mods Folder", "The .mgsv and .zip files in your Mods folder.", new Control[] { changeFolderButton, updateAllButton, addAllButton, addFileButton }),
             PagePresets => ("Presets", "Saved load orders you can switch between.",
                 new Control[] { savePresetButton }),
             PageBuild => ("Build Mod", "Pack a mod folder into a .mgsv, the same way MakeBite does.",
@@ -629,9 +704,13 @@ internal sealed partial class MainForm : Form
         }
         else if (e.Control && e.KeyCode == Keys.F)
         {
-            searchBox.Focus();
-            searchBox.SelectAll();
-            e.Handled = true;
+            TextBox? box = page == PageOrder ? orderSearchBox : page == PageLibrary ? librarySearchBox : null;
+            if (box != null)
+            {
+                box.Focus();
+                box.SelectAll();
+                e.Handled = true;
+            }
         }
         // Ctrl+1 to Ctrl+6: the pages in rail order
         else if (e.Control && e.KeyCode is >= Keys.D1 and <= Keys.D6)

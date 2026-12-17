@@ -93,6 +93,7 @@ internal static partial class Theme
     public const string IconGrip = "";
     public const string IconSave = "\uE74E";
     public const string IconOpen = "";
+    public const string IconUpdate = "\uE72C";
 
     public static string ToneIcon(Tone tone) => tone switch
     {

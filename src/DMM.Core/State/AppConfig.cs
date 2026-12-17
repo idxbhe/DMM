@@ -46,9 +46,12 @@ public sealed class AppConfig
     private static readonly Lazy<string> PortableModsFolder = new(() => PortableFolder("Mods", "NewBite Mods"));
     private static readonly Lazy<string> PortablePresetsFolder = new(() => PortableFolder("Presets", "NewBite Presets"));
 
+    /// <summary>Where the Mods and Presets folders sit by default. The CLI points it at the DMM.exe install folder.</summary>
+    public static string PortableBaseDirectory { get; set; } = AppContext.BaseDirectory;
+
     private static string PortableFolder(string name, string documentsName)
     {
-        string portable = System.IO.Path.Combine(AppContext.BaseDirectory, name);
+        string portable = System.IO.Path.Combine(PortableBaseDirectory, name);
         try
         {
             Directory.CreateDirectory(portable);

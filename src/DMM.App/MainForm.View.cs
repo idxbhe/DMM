@@ -46,7 +46,7 @@ internal sealed partial class MainForm
     private ModSource? CurrentSource() => page == PageLibrary ? libraryList.SelectedRow?.Tag as ModSource : null;
 
     /// <summary>Reordering works on the full list in load order only, not sorted by name, filtered to conflicts or searched.</summary>
-    private bool CanReorder => orderSort.SelectedIndex == 0 && !orderSort.Descending && !showConflicts.Checked && onOff.SelectedIndex == 0 && searchBox.TextLength == 0;
+    private bool CanReorder => orderSort.SelectedIndex == 0 && !orderSort.Descending && !showConflicts.Checked && onOff.SelectedIndex == 0 && orderSearchBox.TextLength == 0;
 
     private bool InModsFolder(string path) =>
         Path.GetFullPath(path).StartsWith(Path.GetFullPath(config.ResolvedModsFolder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
@@ -57,9 +57,9 @@ internal sealed partial class MainForm
 
     private static string Date(DateTime utc) => utc == default ? "" : utc.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
 
-    private bool Matches(params string[] fields)
+    private static bool Matches(TextBox box, params string[] fields)
     {
-        string query = searchBox.Text.Trim();
+        string query = box.Text.Trim();
         return query.Length == 0 || fields.Any(f => f.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -99,7 +99,7 @@ internal sealed partial class MainForm
                 continue;
             if (onOff.SelectedIndex == 1 && !mod.Enabled || onOff.SelectedIndex == 2 && mod.Enabled)
                 continue;
-            if (!Matches(mod.Name, copy?.Metadata.Author ?? "", mod.SourceFileName))
+            if (!Matches(orderSearchBox, mod.Name, copy?.Metadata.Author ?? "", mod.SourceFileName))
                 continue;
 
             if (copy == null || gone && !fromModsFolder)
@@ -122,7 +122,7 @@ internal sealed partial class MainForm
             else if (!onlyConflicts && NewerInModsFolder(mod) is { } newer)
             {
                 (badge, tone) = ("Update available", Tone.Accent);
-                tip = $"The Mods folder has version {newer.Metadata.Version} ({newer.DisplayFile}). Select it on the Mods Folder tab and press Update.";
+                tip = $"The Mods folder has version {newer.Metadata.Version} ({newer.DisplayFile}). Press Update to use it.";
             }
             else if (outside != null)
             {
@@ -194,21 +194,24 @@ internal sealed partial class MainForm
         orderList.Visible = !empty;
         orderEmpty.Text = manager?.State == null ? "Set up the game files to start adding mods."
             : mods.Count == 0 ? "No mods in the load order yet.\n\nDrop .mgsv or .zip files on this window, or add them from the Mods folder page."
-            : !Matches() ? $"No mods match \"{searchBox.Text.Trim()}\"."
+            : !Matches(orderSearchBox) ? $"No mods match \"{orderSearchBox.Text.Trim()}\"."
             : onOff.SelectedIndex != 0 && !onlyConflicts ? (onOff.SelectedIndex == 1 ? "No mods are switched on." : "No mods are switched off.")
             : "No conflicts detected.\n\nNo two mods in the load order change the same file.";
         nav[PageOrder].Count = mods.Count > 0 ? mods.Count.ToString() : null;
+        RefreshUpdateButton();
         nav.Invalidate();
     }
 
     // the newest Mods folder file of this mod, when its version differs; an older file left beside it does not count
-    private ModSource? NewerInModsFolder(LibraryModRef mod)
+    private ModSource? NewerInModsFolder(LibraryModRef mod) => DmmManager.FindUpdate(mod, available);
+
+    private void RefreshUpdateButton()
     {
-        ModSource? newest = available.Where(s => s.Metadata.Name == mod.Name).MaxBy(s => s.ModifiedUtc);
-        if (newest == null || newest.Metadata.Version == mod.Version)
-            return null;
-        // versions are free text; when both read as numbers, a lower one is not offered
-        return Version.TryParse(newest.Metadata.Version, out Version? a) && Version.TryParse(mod.Version, out Version? b) && a < b ? null : newest;
+        int count = AvailableUpdates().Count;
+        updateAllButton.Text = count == 1 ? "Update 1 mod" : $"Update all ({count})";
+        updateAllButton.Visible = count > 0;
+        updateAllButton.Enabled = CanEdit && count > 0;
+        header.PerformLayout();
     }
 
     private void RefreshAvailable()
@@ -229,13 +232,16 @@ internal sealed partial class MainForm
             sorted = sorted.OrderBy(s => s.ModifiedUtc);
         if (librarySort.Descending)
             sorted = sorted.Reverse();
-        foreach (ModSource source in sorted.Where(s => Matches(s.Metadata.Name, s.Metadata.Author, s.DisplayFile)))
+        foreach (ModSource source in sorted.Where(s => Matches(librarySearchBox, s.Metadata.Name, s.Metadata.Author, s.DisplayFile)))
         {
+            bool isInstalled = installed.TryGetValue(source.Metadata.Name, out LibraryModRef? mod);
+            if (libraryFilter.SelectedIndex == 1 && !isInstalled || libraryFilter.SelectedIndex == 2 && isInstalled)
+                continue;
             string? badge = null, action = canAdd ? "Add" : null;
             Tone tone = Tone.Neutral;
-            if (installed.TryGetValue(source.Metadata.Name, out LibraryModRef? mod))
+            if (isInstalled)
             {
-                bool same = mod.Version == source.Metadata.Version;
+                bool same = mod!.Version == source.Metadata.Version;
                 (badge, tone) = same ? ("In load order", Tone.Neutral) : ($"Load order has {mod.Version}", Tone.Accent);
                 action = same || !canAdd ? null : "Update";
             }
@@ -251,26 +257,37 @@ internal sealed partial class MainForm
                 Tag = source,
             });
         }
-        foreach (ModSourceError error in unreadable.Where(e => Matches(Path.GetFileName(e.FilePath))))
-            rows.Add(new ModRow { Key = "error|" + error.FilePath, Title = Path.GetFileName(error.FilePath), Subtitle = error.Message, Badge = error.InUse ? "In use" : "Not a mod", BadgeTone = error.InUse ? Tone.Warning : Tone.Bad, Dimmed = true, Tip = error.Message });
+        if (libraryFilter.SelectedIndex == 0)
+        {
+            foreach (ModSourceError error in unreadable.Where(e => Matches(librarySearchBox, Path.GetFileName(e.FilePath))))
+                rows.Add(new ModRow { Key = "error|" + error.FilePath, Title = Path.GetFileName(error.FilePath), Subtitle = error.Message, Badge = error.InUse ? "In use" : "Not a mod", BadgeTone = error.InUse ? Tone.Warning : Tone.Bad, Dimmed = true, Tip = error.Message, Tag = error });
+        }
 
         libraryList.SetRows(rows, libraryList.SelectedRow?.Key);
         // the parts that make the total differ from the load order count
         int notAdded = listed.Count(s => !installed.ContainsKey(s.Metadata.Name));
+        int inLoadOrder = listed.Count - notAdded;
         int duplicates = listed.Count - listed.Select(s => s.Metadata.Name).Distinct(StringComparer.Ordinal).Count();
         var counts = new List<string> { Words.Count(listed.Count, "mod") };
-        if (notAdded > 0) counts.Add($"{notAdded} not in load order");
+        if (notAdded > 0) counts.Add($"{notAdded} not installed");
         if (duplicates > 0) counts.Add($"{duplicates} same name as another file");
         int inUse = unreadable.Count(e => e.InUse);
         if (unreadable.Count > inUse) counts.Add($"{unreadable.Count - inUse} not a mod");
         if (inUse > 0) counts.Add($"{inUse} in use by another program");
-        libraryCount.Text = $"{string.Join(", ", counts)}  ·  {config.ResolvedModsFolder}";
-        libraryEmpty.Text = listed.Count + unreadable.Count > 0 ? $"No mods match \"{searchBox.Text.Trim()}\"."
-            : "No mods in your Mods folder yet.\n\nPut .mgsv or .zip files in it, drop them on this window, or use Add file.";
+        libraryCountLong = $"{string.Join(", ", counts)}  ·  {config.ResolvedModsFolder}";
+        libraryCountShort = listed.Count == 0 ? "" : $"{inLoadOrder}/{listed.Count} installed";
+        FitLibraryCount();
+        libraryEmpty.Text = listed.Count + unreadable.Count == 0
+            ? "No mods in your Mods folder yet.\n\nPut .mgsv or .zip files in it, drop them on this window, or use Add file."
+            : librarySearchBox.Text.Trim().Length > 0 ? $"No mods match \"{librarySearchBox.Text.Trim()}\"."
+            : libraryFilter.SelectedIndex == 1 ? "None of the mods here are in the load order yet."
+            : "Every mod in your Mods folder is already in the load order.";
         libraryEmpty.Visible = rows.Count == 0;
         libraryList.Visible = rows.Count > 0;
+        deleteFileButton.Enabled = !busy && !building && SelectedLibraryFilePath() != null;
         nav[PageLibrary].Count = listed.Count > 0 ? listed.Count.ToString() : null;
         addAllButton.Enabled = CanEdit && NotInLoadOrder().Count > 0;
+        RefreshUpdateButton();
         nav.Invalidate();
     }
 
@@ -291,6 +308,7 @@ internal sealed partial class MainForm
         orderList.Locked = !CanEdit;
         addFileButton.Enabled = CanEdit;
         addAllButton.Enabled = CanEdit && NotInLoadOrder().Count > 0;
+        RefreshUpdateButton();
 
         switch (s)
         {
@@ -394,6 +412,7 @@ internal sealed partial class MainForm
         }
         upButton.Enabled = downButton.Enabled = CanEdit && entry != null && page == PageOrder; // in a sorted or filtered view they say why not
         removeButton.Enabled = CanEdit && entry != null && page == PageOrder;
+        deleteFileButton.Enabled = !busy && !building && page == PageLibrary && SelectedLibraryFilePath() != null;
 
         detailsBody.Visible = meta != null;
         detailsEmpty.Visible = meta == null;
@@ -424,15 +443,21 @@ internal sealed partial class MainForm
 
         bool canChange = CanEdit;
         bool inOrder = source == null;
+        ModSource? newerUpdate = inOrder && entry != null ? NewerInModsFolder(entry) : null;
         detailAdd.Visible = !inOrder && (entry == null || entry.Version != meta.Version);
         detailAdd.Text = entry == null ? "Add to load order" : "Update in load order";
         detailAdd.Enabled = canChange;
+        detailUpdate.Visible = newerUpdate != null;
+        detailUpdate.Text = newerUpdate != null ? $"Update to {newerUpdate.Metadata.Version}" : "Update";
+        detailUpdate.Enabled = canChange;
         detailToggle.Visible = inOrder;
         int selectedCount = page == PageOrder && entry != null && orderList.SelectedRows.Any(r => r.Key == entry.Id) ? orderList.SelectedRows.Count : 1;
         detailToggle.Text = (entry?.Enabled == true ? "Disable" : "Enable") + (selectedCount > 1 ? $" {selectedCount} mods" : "");
         detailToggle.Enabled = canChange;
         detailRemove.Visible = inOrder;
         detailRemove.Enabled = canChange;
+        detailDeleteFile.Visible = !inOrder && source != null && File.Exists(source.FilePath);
+        detailDeleteFile.Enabled = !busy && !building;
         // puts back the mod's game folder files over edits made to them, which a plain apply keeps
         detailReapply.Visible = inOrder && entry?.Enabled == true;
         detailReapply.Enabled = canChange && status?.State == GameFilesState.Managed && !manager!.HasPendingChanges;

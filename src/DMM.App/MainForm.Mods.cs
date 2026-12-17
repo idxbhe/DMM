@@ -92,7 +92,7 @@ internal sealed partial class MainForm
         RefreshAvailable();
         if (changed)
             RefreshLoadOrder();
-        if (page == PageLibrary)
+        if (page == PageLibrary || (changed && page == PageOrder))
             ShowSelection();
         if (page == PagePresets)
             RefreshPresets();
@@ -214,6 +214,30 @@ internal sealed partial class MainForm
             .GroupBy(s => s.Metadata.Name, StringComparer.Ordinal).Select(g => g.MaxBy(s => s.ModifiedUtc)!).ToList();
     }
 
+    private List<ModUpdate> AvailableUpdates() => manager?.FindUpdates(available) ?? [];
+
+    private void UpdateAll()
+    {
+        List<ModUpdate> updates = AvailableUpdates();
+        if (!CanEdit || updates.Count == 0)
+            return;
+        string summary = string.Join("\n", updates.Take(12).Select(u => $"{u.Mod.Name}: {u.Mod.Version} -> {u.Source.Metadata.Version} ({u.Source.DisplayFile})"));
+        if (updates.Count > 12)
+            summary += $"\n...and {updates.Count - 12} more";
+        if (MessageForm.Ask(this, "Update all mods",
+                $"Update {Words.Count(updates.Count, "mod")} from your Mods folder?\n\n{summary}\n\nEach mod keeps its place in the load order. Nothing is installed until you apply.",
+                $"Update {updates.Count}"))
+            AddSources(updates.Select(u => u.Source).ToList(), updating: true);
+    }
+
+    private void UpdateSelected()
+    {
+        if (!CanEdit || CurrentModId() is not { } id || manager?.State?.Mods.FirstOrDefault(m => m.Id == id) is not { } mod)
+            return;
+        if (NewerInModsFolder(mod) is { } newer)
+            AddSources([newer], updating: true);
+    }
+
     private void AddAll()
     {
         List<ModSource> sources = NotInLoadOrder();
@@ -222,12 +246,14 @@ internal sealed partial class MainForm
             AddSources(sources);
     }
 
-    private void AddSources(List<ModSource> sources)
+    private void AddSources(List<ModSource> sources, bool updating = false)
     {
         if (!CanEdit || sources.Count == 0)
             return;
         var problems = new List<string>();
-        RunBusy($"Adding {Words.Count(sources.Count, "mod")}", () => AddSourcesWork(sources, problems), () => AfterAdd(sources, problems, installWhenClean: false));
+        RunBusy($"{(updating ? "Updating" : "Adding")} {Words.Count(sources.Count, "mod")}",
+            () => AddSourcesWork(sources, problems),
+            () => AfterAdd(sources, problems, installWhenClean: false, updating: updating));
     }
 
     private void AddSourcesWork(List<ModSource> sources, List<string> problems)
@@ -247,24 +273,24 @@ internal sealed partial class MainForm
         }
     }
 
-    private void AfterAdd(List<ModSource> added, List<string> problems, bool installWhenClean)
+    private void AfterAdd(List<ModSource> added, List<string> problems, bool installWhenClean, bool updating = false)
     {
         Rescan();
         if (problems.Count > 0)
         {
             problems.ForEach(p => Log.Warn("[Add] " + p));
-            ShowReport(new ReportForm("Adding mods", "Check these:", problems));
+            ShowReport(new ReportForm(updating ? "Updating mods" : "Adding mods", "Check these:", problems));
         }
         if (manager?.State == null)
             return;
-        var addedIds = manager.State.Mods.Where(m => added.Any(a => a.Metadata.Name == m.Name)).Select(m => m.Id).ToHashSet();
+        var addedIds = manager.State.Mods.Where(m => added.Any(a => string.Equals(ModLibrary.MakeId(a.Metadata.Name), m.Id, StringComparison.OrdinalIgnoreCase))).Select(m => m.Id).ToHashSet();
         if (addedIds.Count == 0)
             return;
         // adding from the Mods Folder tab stays there, so several mods can be added one after another
         if (page != PageLibrary)
         {
             Navigate(PageOrder);
-            searchBox.Clear(); // a search would hide the mod just added
+            orderSearchBox.Clear(); // a search would hide the mod just added
             orderList.SelectKey(manager.State.Mods.Last(m => addedIds.Contains(m.Id)).Id);
         }
 
@@ -279,7 +305,7 @@ internal sealed partial class MainForm
         if (installWhenClean)
             RunApply(force: false);
         else
-            Status = $"Added {Words.Count(addedIds.Count, "mod")} to the load order. Nothing clashes with your other mods. Apply to install.";
+            Status = $"{(updating ? "Updated" : "Added")} {Words.Count(addedIds.Count, "mod")} in the load order. Nothing clashes with your other mods. Apply to install.";
     }
 
     /// <summary>New mods go to the end and win shared files, unless the user keeps the mods already there winning.</summary>
@@ -345,5 +371,52 @@ internal sealed partial class MainForm
             throw;
         }
         return target;
+    }
+
+    private string? SelectedLibraryFilePath() => libraryList.SelectedRow?.Tag switch
+    {
+        ModSource s when File.Exists(s.FilePath) => s.FilePath,
+        ModSourceError e when File.Exists(e.FilePath) => e.FilePath,
+        _ => null,
+    };
+
+    private void DeleteSelectedSourceFile()
+    {
+        if (busy || building)
+            return;
+        string? path = SelectedLibraryFilePath();
+        if (path == null)
+            return;
+        string full = Path.GetFullPath(path);
+        string fileName = Path.GetFileName(full);
+
+        var notes = new List<string> { $"Move {fileName} to the Recycle Bin?" };
+        List<ModSource> inSameFile = available.Where(s => string.Equals(Path.GetFullPath(s.FilePath), full, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (inSameFile.Count > 1)
+            notes.Add($"This archive contains {Words.Count(inSameFile.Count, "mod")}: {string.Join(", ", inSameFile.Select(s => s.Metadata.Name))}.");
+
+        List<string> usingFile = (manager?.State?.Mods ?? [])
+            .Where(m => manager?.Mod(m.Id)?.PackageFile is { } pkg && string.Equals(Path.GetFullPath(pkg), full, StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.Name)
+            .ToList();
+        if (usingFile.Count > 0)
+            notes.Add($"Still in your load order ({string.Join(", ", usingFile)}). Deleting this file does not remove mods from the load order or game, and it will be marked File missing until removed or put back.");
+        else
+            notes.Add("This only deletes the raw file from your Mods folder; installed mods in the game are not changed.");
+
+        if (!MessageForm.Ask(this, "Delete file", string.Join("\n\n", notes), "Move to Recycle Bin", tone: Tone.Warning))
+            return;
+
+        try
+        {
+            Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(full, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            Log.Info($"[Mods folder] Moved {full} to the Recycle Bin");
+            Status = $"Moved {fileName} to the Recycle Bin";
+            Rescan();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            MessageForm.Info(this, "Couldn't delete file", $"{fileName}: {e.Message}", Tone.Bad);
+        }
     }
 }

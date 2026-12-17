@@ -192,12 +192,12 @@ internal sealed partial class MainForm
         var reasons = new List<string>();
         if (orderSort.SelectedIndex != 0) reasons.Add($"it's sorted by {(orderSort.SelectedIndex == 1 ? "name" : "date")}");
         else if (orderSort.Descending) reasons.Add("it's in reverse order");
-        if (searchBox.TextLength > 0) reasons.Add("a search hides some mods");
+        if (orderSearchBox.TextLength > 0) reasons.Add("a search hides some mods");
         if (showConflicts.Checked) reasons.Add("Show Conflicts is on");
         if (onOff.SelectedIndex != 0) reasons.Add($"only mods switched {(onOff.SelectedIndex == 1 ? "on" : "off")} are shown");
         if (!MessageForm.Ask(this, "Moving mods", $"You can only move mods while the list shows the plain load order. Right now {string.Join(", and ", reasons)}.", "Show load order"))
             return;
-        searchBox.Clear();
+        orderSearchBox.Clear();
         showConflicts.Checked = false;
         onOff.SelectedIndex = 0;
         orderSort.Descending = false;
