@@ -2,6 +2,7 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using DMM.Core.State;
 
 namespace DMM.App;
 
@@ -54,7 +55,8 @@ internal static partial class Theme
         _ => Hover,
     };
 
-    private static readonly PrivateFontCollection Embedded = LoadEmbedded();
+    private static readonly List<PrivateFontCollection> EmbeddedCollections = [];
+    private static readonly Dictionary<string, FontFamily> Embedded = LoadEmbedded();
     private static readonly string SegoeText = Installed("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
     private static readonly string SegoeDisplay = Installed("Segoe UI Variable Display") ? "Segoe UI Variable Display" : "Segoe UI";
     private static readonly string IconFamily = Installed("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
@@ -66,6 +68,7 @@ internal static partial class Theme
     public static Font Label { get; private set; } = null!;
     public static Font Heading { get; private set; } = null!;
     public static Font PageTitle { get; private set; } = null!;
+    public static Font Description { get; private set; } = null!;
     public static readonly Font Mono = new("Consolas", 9.5f);
     public static readonly Font Icons = new(IconFamily, 11f);
     public static readonly Font IconsSmall = new(IconFamily, 9f);
@@ -166,10 +169,11 @@ internal static partial class Theme
 
     private static Color Rgb(int r, int g, int b) => Color.FromArgb(r, g, b);
 
-    // GDI+ draws from the collection; AddFontMemResourceEx lets TextRenderer and RichEdit find the same faces by name
-    private static PrivateFontCollection LoadEmbedded()
+    // GDI+ draws from PrivateFontCollection (one per family: Windows GDI+ drops extra families added to the same collection via AddMemoryFont);
+    // AddFontMemResourceEx lets TextRenderer and RichEdit find the same faces by name.
+    private static Dictionary<string, FontFamily> LoadEmbedded()
     {
-        var fonts = new PrivateFontCollection();
+        var byFamily = new Dictionary<string, PrivateFontCollection>(StringComparer.Ordinal);
         foreach (string name in typeof(Theme).Assembly.GetManifestResourceNames().Where(n => n.EndsWith(".ttf", StringComparison.Ordinal)))
         {
             using Stream? stream = typeof(Theme).Assembly.GetManifestResourceStream(name);
@@ -179,35 +183,97 @@ internal static partial class Theme
             stream.ReadExactly(data);
             IntPtr memory = Marshal.AllocCoTaskMem(data.Length); // never freed: the collection reads from it for the life of the app
             Marshal.Copy(data, 0, memory, data.Length);
-            fonts.AddMemoryFont(memory, data.Length);
             _ = AddFontMemResourceEx(memory, (uint)data.Length, IntPtr.Zero, out _);
+
+            var probe = new PrivateFontCollection();
+            probe.AddMemoryFont(memory, data.Length);
+            string? familyName = probe.Families.FirstOrDefault()?.Name;
+            if (familyName == null)
+            {
+                probe.Dispose();
+                continue;
+            }
+            if (byFamily.TryGetValue(familyName, out PrivateFontCollection? existing))
+            {
+                probe.Dispose();
+                existing.AddMemoryFont(memory, data.Length);
+            }
+            else
+            {
+                byFamily[familyName] = probe;
+                EmbeddedCollections.Add(probe);
+            }
         }
-        return fonts;
+        return byFamily.ToDictionary(kv => kv.Key, kv => kv.Value.Families[0], StringComparer.Ordinal);
     }
 
     private static FontFamily Family(string embedded, string fallback) =>
-        Embedded.Families.FirstOrDefault(f => f.Name == embedded) ?? new FontFamily(fallback);
+        Embedded.TryGetValue(embedded, out FontFamily? found) ? found : new FontFamily(fallback);
 
     /// <summary>
     /// Inter by default; Atkinson Hyperlegible Next 5% larger to sit level with Inter (matching x-height
     /// exactly, 10%, looked too big). The previous window's fonts are not disposed: a handful leak per switch.
     /// </summary>
-    public static void UseFonts(bool readable, bool compact = false)
-    {
-        Compact = compact;
-        float k = (readable ? 1.05f : 1f) * (compact ? 0.94f : 1f);
-        FontFamily ui = Family(readable ? "Atkinson Hyperlegible Next" : "Inter", SegoeText);
-        FontFamily display = readable ? ui : Family("Inter Display", SegoeDisplay);
-        // mod names, the open page and primary buttons; Segoe falls back to bold
-        FontFamily? semi = Embedded.Families.FirstOrDefault(f => f.Name == (readable ? "Atkinson Hyperlegible Next SmBd" : "Inter SemiBold"));
-        Font SemiBold(float size) => semi != null ? new Font(semi, size) : new Font(ui, size, FontStyle.Bold);
+    public static void UseFonts(bool readable, bool compact = false) =>
+        UseFonts(new AppConfig { Font = readable ? "readable" : "default", Compact = compact });
 
-        Body = new Font(ui, 10.25f * k);
-        Small = new Font(ui, 9f * k);
-        Strong = SemiBold(10.25f * k);
-        Label = SemiBold(8.5f * k);
-        Heading = new Font(display, 15f * k, FontStyle.Bold);
-        PageTitle = new Font(display, 18f * k, FontStyle.Bold);
+    public static void UseFonts(AppConfig config)
+    {
+        bool readable = config.Font == "readable";
+        Compact = config.Compact;
+        float compactScale = config.Compact ? 0.94f : 1f;
+        float ScaleFor(string choice) => (choice == "atkinson" ? 1.05f : 1f) * compactScale;
+
+        string fallbackUi = readable ? "atkinson" : "inter";
+        string headingChoice = NormalizeHeadingFont(config.HeadingFont, readable);
+        string emphasisChoice = NormalizeUiFont(config.EmphasisFont, fallbackUi);
+        string bodyChoice = NormalizeUiFont(config.BodyFont, fallbackUi);
+        string descriptionChoice = NormalizeUiFont(config.DescriptionFont, fallbackUi);
+
+        FontFamily bodyFamily = UiFamily(bodyChoice);
+        FontFamily headingFamily = HeadingFamily(headingChoice);
+        FontFamily descriptionFamily = UiFamily(descriptionChoice);
+
+        float bodyScale = ScaleFor(bodyChoice);
+        float emphasisScale = ScaleFor(emphasisChoice);
+        float headingScale = ScaleFor(headingChoice);
+        float descriptionScale = ScaleFor(descriptionChoice);
+
+        Body = new Font(bodyFamily, 10.25f * bodyScale);
+        Small = new Font(bodyFamily, 9f * bodyScale);
+        Strong = MakeSemiBold(emphasisChoice, 10.25f * emphasisScale);
+        Label = MakeSemiBold(emphasisChoice, 8.5f * emphasisScale);
+        Heading = new Font(headingFamily, 15f * headingScale, FontStyle.Bold);
+        PageTitle = new Font(headingFamily, 18f * headingScale, FontStyle.Bold);
+        Description = new Font(descriptionFamily, 10.25f * descriptionScale);
+    }
+
+    internal static string NormalizeUiFont(string? value, string fallback) => value switch
+    {
+        "inter" or "atkinson" => value,
+        _ => fallback,
+    };
+
+    internal static string NormalizeHeadingFont(string? value, bool readable) => value switch
+    {
+        "inter" or "inter-display" or "atkinson" => value,
+        _ => readable ? "atkinson" : "inter-display",
+    };
+
+    private static FontFamily UiFamily(string choice) =>
+        Family(choice == "atkinson" ? "Atkinson Hyperlegible Next" : "Inter", SegoeText);
+
+    private static FontFamily HeadingFamily(string choice) => choice switch
+    {
+        "atkinson" => Family("Atkinson Hyperlegible Next", SegoeText),
+        "inter" => Family("Inter", SegoeText),
+        _ => Family("Inter Display", SegoeDisplay),
+    };
+
+    private static Font MakeSemiBold(string choice, float size)
+    {
+        string name = choice == "atkinson" ? "Atkinson Hyperlegible Next SmBd" : "Inter SemiBold";
+        return Embedded.TryGetValue(name, out FontFamily? semi) ? new Font(semi, size) : new Font(UiFamily(choice), size, FontStyle.Bold);
     }
 
     [LibraryImport("gdi32.dll")]

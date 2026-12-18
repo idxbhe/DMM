@@ -26,7 +26,7 @@ internal sealed class WrapLabel : Control
         BackColor = Color.Transparent;
     }
 
-    private const TextFormatFlags Flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.TextBoxControl;
+    private const TextFormatFlags Flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;
 
     public override Size GetPreferredSize(Size proposedSize)
     {

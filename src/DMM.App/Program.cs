@@ -18,7 +18,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         AppConfig config = AppConfig.Load();
         DmmContext.ApplyColorMode(config.Theme);
-        Theme.UseFonts(config.Font == "readable", config.Compact);
+        Theme.UseFonts(config);
         Application.AddMessageFilter(new MiddleDragScroll());
         Application.Run(new DmmContext(config));
     }

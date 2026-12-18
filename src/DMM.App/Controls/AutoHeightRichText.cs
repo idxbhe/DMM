@@ -17,7 +17,7 @@ internal sealed partial class AutoHeightRichText : RichTextBox
         ScrollBars = RichTextBoxScrollBars.None;
         WordWrap = true;
         TabStop = false;
-        Font = Theme.Body;
+        Font = Theme.Description;
     }
 
     public override Size GetPreferredSize(Size proposedSize) =>

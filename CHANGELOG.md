@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1, 18/12/2026
+- Highlight installed "In load order" rows in the Mods Folder with a green background, border, and badge, and style row Add buttons with the accent color.
+- Add per-element built-in font controls in Settings (Headings, Mod names & labels, Body & captions, and Description) with a Reset action, without changing font sizes.
+- Fix embedded Inter and Inter Display font loading on Windows GDI+ and prevent `&` in wrapped labels from turning into underlines.
+
 ## 0.10.0, 18/12/2026
 - Manage mods, presets and game files from the command line. Run `dmm --help` for commands and see `docs/cli-reference.md` for scripting and SnakeBite compatibility.
 - Update installed mods offline from the Mods folder, individually or with Update all. Use `dmm update --check` to preview changes.

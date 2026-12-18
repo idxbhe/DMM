@@ -19,6 +19,11 @@ public sealed class AppConfig
     public string Theme { get; set; } = "dark";
     /// <summary>"default" (Inter) or "readable" (Atkinson Hyperlegible Next).</summary>
     public string Font { get; set; } = "default";
+    /// <summary>Optional per-element font overrides: "inter", "inter-display" (headings only), or "atkinson".</summary>
+    public string? HeadingFont { get; set; }
+    public string? EmphasisFont { get; set; }
+    public string? BodyFont { get; set; }
+    public string? DescriptionFont { get; set; }
     /// <summary>Apply mods dropped on the window right away when they conflict with nothing.
     /// Renamed from InstallDroppedWithoutConflicts so older configs that saved it on start off.</summary>
     public bool ApplyDroppedMods { get; set; }

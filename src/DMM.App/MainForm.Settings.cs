@@ -22,7 +22,11 @@ internal sealed partial class MainForm
     private readonly ActionRow fileNamesRow = new("Show file names",
         "Lists mods by their file name instead of the name the mod's author gave it, on the Load order and Mods folder pages.", Theme.Body);
     private readonly ActionRow themeRow = new("Theme", "", Theme.Body);
-    private readonly ActionRow fontRow = new("Font", "Readability uses Atkinson Hyperlegible Next, drawn so similar letters (I l 1, O 0) are easy to tell apart.", Theme.Body);
+    private readonly ActionRow fontRow = new("Font preset", "Applies Inter (Default) or Atkinson Hyperlegible Next (Readability) to every element below.", Theme.Body);
+    private readonly ActionRow headingFontRow = new("Headings font", "Page titles, mod titles and dialog headings.", Theme.Body);
+    private readonly ActionRow emphasisFontRow = new("Mod names & labels font", "Mod titles in lists, primary buttons and section headings.", Theme.Body);
+    private readonly ActionRow bodyFontRow = new("Body & captions font", "Subtitles, tabs, badges, inputs, tables and status messages.", Theme.Body);
+    private readonly ActionRow descriptionFontRow = new("Description font", "Mod description text in the Overview pane.", Theme.Body);
     private readonly ActionRow densityRow = new("Layout", "Compact uses tighter spacing and single-line rows in the mod lists to fit more on screen.", Theme.Body);
     private readonly ActionRow fadeRow = new("Fade out status messages",
         "Messages at the bottom of the window, like \"Applied 3 mods\", fade away after 10 seconds.", Theme.Body);
@@ -41,6 +45,11 @@ internal sealed partial class MainForm
     private readonly ToggleSwitch fileNamesSwitch = new("");
     private readonly Segmented themeChoice = new("Light", "Dark");
     private readonly Segmented fontChoice = new("Default", "Readability");
+    private readonly UiButton resetFontsButton = new("Reset", ButtonKind.Subtle, tip: "Reset all element fonts to the selected preset");
+    private readonly Segmented headingFontChoice = new("Inter Display", "Inter", "Atkinson");
+    private readonly Segmented emphasisFontChoice = new("Inter", "Atkinson");
+    private readonly Segmented bodyFontChoice = new("Inter", "Atkinson");
+    private readonly Segmented descriptionFontChoice = new("Inter", "Atkinson");
     private readonly Segmented densityChoice = new("Comfortable", "Compact");
 
     private void BuildSettings()
@@ -93,7 +102,26 @@ internal sealed partial class MainForm
 
         fontChoice.SelectedIndex = config.Font == "readable" ? 1 : 0;
         fontChoice.SelectedChanged += index => SetFont(index == 1 ? "readable" : "default");
-        fontRow.SetActions(fontChoice);
+        resetFontsButton.Click += (_, _) => ResetElementFonts();
+        fontRow.SetActions(resetFontsButton, fontChoice);
+
+        bool readable = config.Font == "readable";
+        string fallbackUi = readable ? "atkinson" : "inter";
+        headingFontChoice.SelectedIndex = Array.IndexOf(HeadingFonts, Theme.NormalizeHeadingFont(config.HeadingFont, readable));
+        headingFontChoice.SelectedChanged += index => SetElementFont(v => config.HeadingFont = v, HeadingFonts[index], headingFontChoice, Theme.NormalizeHeadingFont(config.HeadingFont, readable), HeadingFonts);
+        headingFontRow.SetActions(headingFontChoice);
+
+        emphasisFontChoice.SelectedIndex = Array.IndexOf(UiFonts, Theme.NormalizeUiFont(config.EmphasisFont, fallbackUi));
+        emphasisFontChoice.SelectedChanged += index => SetElementFont(v => config.EmphasisFont = v, UiFonts[index], emphasisFontChoice, Theme.NormalizeUiFont(config.EmphasisFont, fallbackUi), UiFonts);
+        emphasisFontRow.SetActions(emphasisFontChoice);
+
+        bodyFontChoice.SelectedIndex = Array.IndexOf(UiFonts, Theme.NormalizeUiFont(config.BodyFont, fallbackUi));
+        bodyFontChoice.SelectedChanged += index => SetElementFont(v => config.BodyFont = v, UiFonts[index], bodyFontChoice, Theme.NormalizeUiFont(config.BodyFont, fallbackUi), UiFonts);
+        bodyFontRow.SetActions(bodyFontChoice);
+
+        descriptionFontChoice.SelectedIndex = Array.IndexOf(UiFonts, Theme.NormalizeUiFont(config.DescriptionFont, fallbackUi));
+        descriptionFontChoice.SelectedChanged += index => SetElementFont(v => config.DescriptionFont = v, UiFonts[index], descriptionFontChoice, Theme.NormalizeUiFont(config.DescriptionFont, fallbackUi), UiFonts);
+        descriptionFontRow.SetActions(descriptionFontChoice);
 
         densityChoice.SelectedIndex = config.Compact ? 1 : 0;
         densityChoice.SelectedChanged += index => SetCompact(index == 1);
@@ -120,7 +148,7 @@ internal sealed partial class MainForm
             Section("Game", first: true), Group(gameFolderRow, dataRow),
             Section("Game files"), Group(setupRow, takeOverRow, restoreRow, finishRestoreRow),
             Section("Mods"), Group(modsFolderRow, autoInstallRow, fileNamesRow),
-            Section("Appearance"), Group(themeRow, fontRow, densityRow, fadeRow),
+            Section("Appearance"), Group(themeRow, fontRow, headingFontRow, emphasisFontRow, bodyFontRow, descriptionFontRow, densityRow, fadeRow),
             Section("About"), Group(aboutRow));
     }
 
@@ -151,6 +179,10 @@ internal sealed partial class MainForm
         bool managed = s is GameFilesState.Managed or GameFilesState.ChangedOutside && !awaitingSteam;
         chooseGameButton.Enabled = changeModsButton.Enabled = changeFolderButton.Enabled = !busy && !building;
         themeChoice.Enabled = fontChoice.Enabled = densityChoice.Enabled = !busy && !building;
+        headingFontChoice.Enabled = emphasisFontChoice.Enabled = bodyFontChoice.Enabled = descriptionFontChoice.Enabled = !busy && !building;
+        bool hasFontOverrides = config.HeadingFont != null || config.EmphasisFont != null || config.BodyFont != null || config.DescriptionFont != null;
+        resetFontsButton.Visible = hasFontOverrides;
+        resetFontsButton.Enabled = hasFontOverrides && !busy && !building;
         setupButton.Enabled = idle && s is GameFilesState.Retail or GameFilesState.RetailWithState && !awaitingSteam;
         takeOverButton.Enabled = idle && s == GameFilesState.PreparedBySnakeBite;
         restoreButton.Enabled = idle && managed;
@@ -168,6 +200,8 @@ internal sealed partial class MainForm
     }
 
     private static readonly string[] Themes = ["light", "dark"];
+    private static readonly string[] HeadingFonts = ["inter-display", "inter", "atkinson"];
+    private static readonly string[] UiFonts = ["inter", "atkinson"];
 
     private void SetTheme(string theme)
     {
@@ -183,14 +217,39 @@ internal sealed partial class MainForm
 
     private void SetFont(string font)
     {
-        if (config.Font == font || busy || building)
+        bool hasOverrides = config.HeadingFont != null || config.EmphasisFont != null || config.BodyFont != null || config.DescriptionFont != null;
+        if ((config.Font == font && !hasOverrides) || busy || building)
         {
             fontChoice.SelectedIndex = config.Font == "readable" ? 1 : 0;
             return;
         }
         config.Font = font;
+        config.HeadingFont = config.EmphasisFont = config.BodyFont = config.DescriptionFont = null;
         SaveConfig();
         BeginInvoke(() => context.Rebuild(this)); // fonts are set when the window is built
+    }
+
+    private void ResetElementFonts()
+    {
+        if (busy || building)
+            return;
+        if (config.HeadingFont == null && config.EmphasisFont == null && config.BodyFont == null && config.DescriptionFont == null)
+            return;
+        config.HeadingFont = config.EmphasisFont = config.BodyFont = config.DescriptionFont = null;
+        SaveConfig();
+        BeginInvoke(() => context.Rebuild(this));
+    }
+
+    private void SetElementFont(Action<string?> set, string value, Segmented control, string currentNormalized, string[] options)
+    {
+        if (currentNormalized == value || busy || building)
+        {
+            control.SelectedIndex = Math.Max(0, Array.IndexOf(options, currentNormalized));
+            return;
+        }
+        set(value);
+        SaveConfig();
+        BeginInvoke(() => context.Rebuild(this));
     }
 
     private void SetCompact(bool compact)

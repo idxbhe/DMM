@@ -50,7 +50,7 @@ internal sealed class DmmContext : ApplicationContext
         }
         rebuilding = false;
         ApplyColorMode(config.Theme);
-        Theme.UseFonts(config.Font == "readable", config.Compact);
+        Theme.UseFonts(config);
         Open("settings");
     }
 }

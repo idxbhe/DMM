@@ -242,7 +242,7 @@ internal sealed partial class MainForm
             if (isInstalled)
             {
                 bool same = mod!.Version == source.Metadata.Version;
-                (badge, tone) = same ? ("In load order", Tone.Neutral) : ($"Load order has {mod.Version}", Tone.Accent);
+                (badge, tone) = same ? ("In load order", Tone.Good) : ($"Load order has {mod.Version}", Tone.Accent);
                 action = same || !canAdd ? null : "Update";
             }
             rows.Add(new ModRow
@@ -254,6 +254,8 @@ internal sealed partial class MainForm
                 Badge = badge,
                 BadgeTone = tone,
                 Action = action,
+                AccentAction = action == "Add",
+                CardTone = isInstalled && mod!.Version == source.Metadata.Version ? Tone.Good : null,
                 Tag = source,
             });
         }
@@ -492,7 +494,7 @@ internal sealed partial class MainForm
             if (meta.Description.Trim().Length == 0)
             {
                 description.Clear();
-                description.SelectionFont = Theme.Body;
+                description.SelectionFont = Theme.Description;
                 description.SelectionColor = Theme.Muted;
                 description.SelectedText = "No description.";
             }
@@ -500,7 +502,7 @@ internal sealed partial class MainForm
             {
                 Color text = Theme.Text, link = Theme.Accent;
                 string shown = meta.Description.Length > 100_000 ? meta.Description[..100_000] + "\n\n(cut at 100,000 characters)" : meta.Description;
-                description.Rtf = BbCode.ToRtf(Markdown.ToBbCode(shown), (text.R, text.G, text.B), (link.R, link.G, link.B), Theme.Body.Name);
+                description.Rtf = BbCode.ToRtf(Markdown.ToBbCode(shown), (text.R, text.G, text.B), (link.R, link.G, link.B), Theme.Description.Name);
             }
         }
         catch (ArgumentException)

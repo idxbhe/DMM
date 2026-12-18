@@ -14,6 +14,8 @@ internal sealed class ModRow
     public string? Badge { get; init; }
     public Tone BadgeTone { get; init; }
     public string? Action { get; init; }
+    public bool AccentAction { get; init; }
+    public Tone? CardTone { get; init; }
     public bool Dimmed { get; init; }
     public object? Tag { get; init; }
     public string? Tip { get; init; }
@@ -170,7 +172,7 @@ internal sealed class ModList : Control
 
     private static bool Same(ModRow a, ModRow b) =>
         a.Key == b.Key && a.Title == b.Title && a.Subtitle == b.Subtitle && a.Enabled == b.Enabled && a.Position == b.Position && a.Badge == b.Badge
-        && a.BadgeTone == b.BadgeTone && a.Action == b.Action && a.Dimmed == b.Dimmed && a.Tip == b.Tip && Equals(a.Tag, b.Tag);
+        && a.BadgeTone == b.BadgeTone && a.Action == b.Action && a.AccentAction == b.AccentAction && a.CardTone == b.CardTone && a.Dimmed == b.Dimmed && a.Tip == b.Tip && Equals(a.Tag, b.Tag);
 
     public void SelectKey(string key)
     {
@@ -317,7 +319,19 @@ internal sealed class ModList : Control
         if (card.Width <= 0 || card.Height <= 0)
             return;
         float radius = Theme.Scale(this, Theme.Compact ? 4 : 6);
-        if (selected)
+        if (row.CardTone is Tone cardTone)
+        {
+            Color fill = selected ? Theme.Mix(Theme.Tint(cardTone), Theme.Selected, 0.35f)
+                : index == hover ? Theme.Mix(Theme.Tint(cardTone), Theme.Hover, 0.35f)
+                : Theme.Tint(cardTone);
+            Theme.FillRounded(g, fill, card, radius);
+            if (!linked.Contains(row.Key))
+            {
+                Color frame = Theme.Mix(Theme.Fore(cardTone), Theme.Border, selected ? 0.25f : 0.55f);
+                Theme.DrawRounded(g, frame, RectangleF.Inflate(card, -0.5f, -0.5f), radius);
+            }
+        }
+        else if (selected)
             Theme.FillRounded(g, Theme.Selected, card, radius);
         else if (index == hover)
             Theme.FillRounded(g, Theme.Hover, card, radius);
@@ -361,12 +375,16 @@ internal sealed class ModList : Control
         if (row.Action != null)
         {
             float actionRadius = Theme.Scale(this, Theme.Compact ? 4 : 5);
-            Theme.FillRounded(g, Theme.Surface, action, actionRadius);
-            Theme.DrawRounded(g, Theme.Border, action, actionRadius);
+            Color actionFill = row.AccentAction ? (locked ? Theme.Hover : index == hover ? Theme.AccentHover : Theme.Accent) : Theme.Surface;
+            Color glyphColor = row.AccentAction ? (locked ? Theme.Faint : Theme.AccentText) : Theme.Accent;
+            Color textColor = row.AccentAction ? (locked ? Theme.Faint : Theme.AccentText) : Theme.Text;
+            Theme.FillRounded(g, actionFill, action, actionRadius);
+            if (!row.AccentAction)
+                Theme.DrawRounded(g, Theme.Border, action, actionRadius);
             int gx = action.X + Theme.Scale(this, Theme.Compact ? 8 : 12);
-            TextRenderer.DrawText(g, Theme.IconAdd, Theme.IconsSmall, new Rectangle(gx, action.Y, Theme.Scale(this, 12), action.Height), Theme.Accent,
+            TextRenderer.DrawText(g, Theme.IconAdd, Theme.IconsSmall, new Rectangle(gx, action.Y, Theme.Scale(this, 12), action.Height), glyphColor,
                 line | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
-            TextRenderer.DrawText(g, row.Action, Theme.Compact ? Theme.Small : Theme.Body, new Rectangle(gx + Theme.Scale(this, Theme.Compact ? 15 : 18), action.Y, action.Width, action.Height), Theme.Text,
+            TextRenderer.DrawText(g, row.Action, Theme.Compact ? Theme.Small : Theme.Body, new Rectangle(gx + Theme.Scale(this, Theme.Compact ? 15 : 18), action.Y, action.Width, action.Height), textColor,
                 line | TextFormatFlags.VerticalCenter);
             right = action.X - Theme.Scale(this, Theme.Compact ? 6 : 10);
         }
