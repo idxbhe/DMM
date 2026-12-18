@@ -19,7 +19,7 @@ public sealed class AppConfig
     public string Theme { get; set; } = "dark";
     /// <summary>"default" (Inter) or "readable" (Atkinson Hyperlegible Next).</summary>
     public string Font { get; set; } = "default";
-    /// <summary>Optional per-element font overrides: "inter", "inter-display" (headings only), or "atkinson".</summary>
+    /// <summary>Optional per-element font overrides: "inter", "inter-display" (headings only), "atkinson", "ibm-plex-mono", "intel-one-mono", "jetbrains-mono", or "lilex".</summary>
     public string? HeadingFont { get; set; }
     public string? EmphasisFont { get; set; }
     public string? BodyFont { get; set; }

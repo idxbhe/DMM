@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.2, 18/12/2026
+- Add four embedded monospace font families to Settings: IBM Plex Mono, Intel One Mono, JetBrains Mono, and Lilex (loaded on demand).
+- Replace per-element font buttons with themed dropdown pickers and load embedded fonts through a local cache to avoid Windows GDI+ memory font collisions.
+
 ## 0.10.1, 18/12/2026
 - Highlight installed "In load order" rows in the Mods Folder with a green background, border, and badge, and style row Add buttons with the accent color.
 - Add per-element built-in font controls in Settings (Headings, Mod names & labels, Body & captions, and Description) with a Reset action, without changing font sizes.
