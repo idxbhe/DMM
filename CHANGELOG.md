@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.3, 18/12/2026
+- Redesign the Activity tab into a card-based timeline with category icons, CLI source chips, filters (All, Changes, Warnings, CLI), search, Copy, and Clear view.
+- Record load order toggles, reordering, and preset actions, load today's GUI and CLI logs automatically, and keep Activity entries across theme/font/layout switches.
+- Trim the Windows release ZIP down to four clean files (`DMM.exe`, `DMM.com`, `LICENSE`, `THIRD-PARTY-NOTICES.md`) using single-file publishing.
+
 ## 0.10.2, 18/12/2026
 - Add four embedded monospace font families to Settings: IBM Plex Mono, Intel One Mono, JetBrains Mono, and Lilex (loaded on demand).
 - Replace per-element font buttons with themed dropdown pickers and load embedded fonts through a local cache to avoid Windows GDI+ memory font collisions.

@@ -365,33 +365,54 @@ public sealed class DmmManager : IDisposable
     public void SetEnabled(string id, bool enabled)
     {
         FinishPending();
+        string name = "";
+        bool changed = false;
         Guarded(() =>
         {
-            Find(id).Enabled = enabled;
+            LibraryModRef mod = Find(id);
+            name = mod.Name;
+            changed = mod.Enabled != enabled;
+            mod.Enabled = enabled;
             StateStore.Save(Layout.StateFile, State!);
         });
+        if (changed)
+            Log.Info($"[Order] {(enabled ? "Enabled" : "Disabled")} {name}");
     }
 
     public void SetEnabled(IReadOnlyCollection<string> ids, bool enabled)
     {
         FinishPending();
+        var names = new List<string>();
         Guarded(() =>
         {
             foreach (string id in ids)
-                Find(id).Enabled = enabled;
+            {
+                LibraryModRef mod = Find(id);
+                if (mod.Enabled != enabled)
+                    names.Add(mod.Name);
+                mod.Enabled = enabled;
+            }
             StateStore.Save(Layout.StateFile, State!);
         });
+        if (names.Count == 1)
+            Log.Info($"[Order] {(enabled ? "Enabled" : "Disabled")} {names[0]}");
+        else if (names.Count > 1)
+            Log.Info($"[Order] {(enabled ? "Enabled" : "Disabled")} {names.Count} mods ({string.Join(", ", names.Take(4))}{(names.Count > 4 ? $", +{names.Count - 4} more" : "")})");
     }
 
     public void SetAllEnabled(bool enabled)
     {
         FinishPending();
         ManagerState state = RequireState();
+        int changed = 0;
         Guarded(() =>
         {
+            changed = state.Mods.Count(m => m.Enabled != enabled);
             state.Mods.ForEach(m => m.Enabled = enabled);
             StateStore.Save(Layout.StateFile, state);
         });
+        if (changed > 0)
+            Log.Info($"[Order] {(enabled ? "Enabled" : "Disabled")} all {state.Mods.Count} mod(s)");
     }
 
     /// <summary>Sets the load order. ids must list every mod once.</summary>
@@ -401,11 +422,22 @@ public sealed class DmmManager : IDisposable
         ManagerState state = RequireState();
         if (ids.Count != state.Mods.Count || ids.Distinct().Count() != ids.Count || ids.Any(id => state.Mods.All(m => m.Id != id)))
             throw new ArgumentException("The new order must list every mod exactly once.");
+        List<string> before = state.Mods.Select(m => m.Id).ToList();
+        if (before.SequenceEqual(ids))
+            return;
         Guarded(() =>
         {
             state.Mods = ids.Select(id => state.Mods.First(m => m.Id == id)).ToList();
             StateStore.Save(Layout.StateFile, state);
         });
+        List<string> moved = state.Mods.Select((m, i) => (m.Name, Old: before.IndexOf(m.Id), New: i))
+            .Where(x => x.Old != x.New)
+            .OrderByDescending(x => Math.Abs(x.New - x.Old))
+            .Select(x => $"{x.Name} -> #{x.New + 1}")
+            .ToList();
+        string summary = moved.Count == 2 ? moved[0]
+            : string.Join(", ", moved.Take(3)) + (moved.Count > 3 ? $", +{moved.Count - 3} more" : "");
+        Log.Info($"[Order] Reordered load order ({summary})");
     }
 
     /// <summary>

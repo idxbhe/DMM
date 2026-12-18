@@ -1,5 +1,6 @@
 // Main window: mod list presets page
 using DMM.Core.Engine;
+using DMM.Core.Logging;
 using DMM.Core.State;
 
 namespace DMM.App;
@@ -100,6 +101,7 @@ internal sealed partial class MainForm
         try
         {
             PresetStore.Save(AppConfig.PresetsFolder, PresetLoader.FromLoadOrder(manager.State, name));
+            Log.Info($"[Preset] Saved \"{name}\" ({manager.State.Mods.Count} mod(s), {manager.State.Mods.Count(m => m.Enabled)} on)");
             Status = $"Preset {name} saved";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
@@ -167,6 +169,7 @@ internal sealed partial class MainForm
         try
         {
             PresetStore.Save(AppConfig.PresetsFolder, PresetLoader.FromLoadOrder(manager.State, preset.Name), preset.Path);
+            Log.Info($"[Preset] Updated \"{preset.Name}\" ({manager.State.Mods.Count} mod(s), {manager.State.Mods.Count(m => m.Enabled)} on)");
             Status = $"Preset {preset.Name} saved";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
@@ -182,7 +185,11 @@ internal sealed partial class MainForm
             return;
         if (!MessageForm.Ask(this, "Delete preset", $"Delete the preset {preset.Name}? The mods themselves aren't touched.", "Delete", tone: Tone.Warning))
             return;
-        try { PresetStore.Delete(preset); }
+        try
+        {
+            PresetStore.Delete(preset);
+            Log.Info($"[Preset] Deleted \"{preset.Name}\"");
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { MessageForm.Info(this, "Preset not deleted", e.Message, Tone.Bad); }
         RefreshPresets();
     }

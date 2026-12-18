@@ -80,6 +80,7 @@ internal sealed partial class MainForm
         }
         if (manager is not { } game)
             return;
+        PollCliActivity();
         try
         {
             DateTime write = File.GetLastWriteTimeUtc(game.Layout.StateFile);
@@ -102,6 +103,7 @@ internal sealed partial class MainForm
             workspace.Enabled = presetsCard.Enabled = true;
             syncing = false;
             RefreshView();
+            PollCliActivity();
             if (changed)
             {
                 Status = "Synced changes from another DMM command.";

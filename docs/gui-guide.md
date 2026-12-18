@@ -10,7 +10,7 @@ The left navigation rail switches between six pages (also accessible with `Ctrl+
 2. **Mods Folder (`Ctrl+2`)**: Every `.mgsv` and `.zip` archive detected in your `Mods` folder.
 3. **Presets (`Ctrl+3`)**: Saved load order snapshots you can switch between.
 4. **Build Mod (`Ctrl+4`)**: MakeBite-compatible `.mgsv` package builder.
-5. **Activity (`Ctrl+5`)**: Live session log with warnings highlighted on the sidebar badge.
+5. **Activity (`Ctrl+5`)**: Card-based activity feed showing today's GUI and CLI actions (adds, updates, toggles, reorders, applies, presets, builds, warnings, and errors) with filters (**All**, **Changes**, **Warnings**, **CLI**), search (`Ctrl+F`), Copy, and Clear view.
 6. **Settings (`Ctrl+6`)**: Game path, setup/takeover/restore actions, Mods folder, and appearance options.
 
 At the bottom of the rail sits **Launch MGSV** (which turns into **Close MGSV** while the game is running).

@@ -1,5 +1,6 @@
 // Preset commands: list, save, load, delete
 using DMM.Core.Engine;
+using DMM.Core.Logging;
 using DMM.Core.Mgsv;
 using DMM.Core.State;
 
@@ -55,6 +56,7 @@ internal static class PresetCommands
         if (manager.State == null)
             throw new InvalidOperationException("DMM isn't set up for this game yet.");
         string savedPath = PresetStore.Save(ctx.ResolvedPresetsDir, PresetLoader.FromLoadOrder(manager.State, args[0]));
+        Log.Info($"[Preset] Saved \"{args[0]}\" ({manager.State.Mods.Count} mod(s), {manager.State.Mods.Count(m => m.Enabled)} on)");
         string msg = $"Saved preset \"{args[0]}\" to {savedPath}.";
         if (ctx.Json)
             ctx.WriteJson(new ActionResultDto("preset save", true, msg), CliJsonContext.Default.ActionResultDto);

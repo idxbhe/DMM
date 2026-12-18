@@ -50,6 +50,7 @@ internal sealed partial class MainForm
             RefreshView();
             return;
         }
+        LoadActivityHistory();
         WatchGame();
         RunBusy("Reading game files", () => _ = manager.QarDictionary.Value, () =>
         {

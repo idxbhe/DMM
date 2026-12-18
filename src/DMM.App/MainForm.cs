@@ -122,8 +122,7 @@ internal sealed partial class MainForm : Form
     private readonly StyledList conflictList = new() { Dock = DockStyle.Fill };
 
     // other pages
-    private readonly Card activityCard = new() { Dock = DockStyle.Fill, Visible = false };
-    private readonly WrapLabel activityEmpty = new("Nothing yet this session. Adding, applying and building show up here.", Theme.Body, Theme.Muted)
+    private readonly WrapLabel activityEmpty = new("No activity recorded yet today.\n\nAdding, toggling, reordering, applying, presets, builds and CLI commands show up here.", Theme.Body, Theme.Muted)
     {
         Dock = DockStyle.Fill, Centered = true,
     };
@@ -169,7 +168,7 @@ internal sealed partial class MainForm : Form
         Shown += (_, _) =>
         {
             // create every page's window handles now, so the first visit to a page does not build them on screen
-            foreach (Control hidden in new Control[] { libraryCard, presetsCard, builderPage, activityCard, settings })
+            foreach (Control hidden in new Control[] { libraryCard, presetsCard, builderPage, activityPage, settings })
                 CreateHandles(hidden);
             // start with the keyboard in the list, not on the rail or a toolbar control
             if (page == PageOrder)
@@ -184,7 +183,7 @@ internal sealed partial class MainForm : Form
             orderCountTip.Dispose();
             libraryCountTip.Dispose();
             // header buttons of pages not shown are out of the control tree, so the window's Dispose misses them
-            foreach (Control c in new Control[] { addFileButton, addAllButton, updateAllButton, changeFolderButton, savePresetButton, buildButton, openLogButton })
+            foreach (Control c in new Control[] { addFileButton, addAllButton, updateAllButton, changeFolderButton, savePresetButton, buildButton, copyActivityButton, clearActivityButton, openLogButton })
                 c.Dispose();
         };
     }
@@ -610,13 +609,7 @@ internal sealed partial class MainForm : Form
 
     private void BuildOtherPages()
     {
-        activityCard.Padding = new Padding(Theme.Scale(this, 14), Theme.Scale(this, 10), Theme.Scale(this, 4), Theme.Scale(this, 10));
-        // a label rather than PlaceholderText, which disappears as soon as the box is clicked
-        activityCard.Controls.Add(logView);
-        activityCard.Controls.Add(activityEmpty);
-        activityEmpty.BringToFront();
-
-        pages.Controls.Add(activityCard);
+        BuildActivity();
         pages.Controls.Add(settings);
     }
 
@@ -641,7 +634,7 @@ internal sealed partial class MainForm : Form
         workspace.Visible = modsPage;
         orderCard.Visible = orderTop.Visible = key == PageOrder;
         libraryCard.Visible = libraryTop.Visible = key == PageLibrary;
-        activityCard.Visible = key == PageActivity;
+        activityPage.Visible = key == PageActivity;
         presetsCard.Visible = key == PagePresets;
         builderPage.Visible = key == PageBuild;
         settings.Visible = key == PageSettings;
@@ -654,7 +647,7 @@ internal sealed partial class MainForm : Form
                 new Control[] { savePresetButton }),
             PageBuild => ("Build Mod", "Pack a mod folder into a .mgsv, the same way MakeBite does.",
                 new Control[] { buildButton }),
-            PageActivity => ("Activity", "What DMM did this session.", new Control[] { openLogButton }),
+            PageActivity => ("Activity", "Recent GUI and CLI actions for this game.", new Control[] { clearActivityButton, copyActivityButton, openLogButton }),
             _ => ("Settings", "Game folder, mods folder and appearance.", []),
         };
         header.Title = title;
@@ -665,6 +658,11 @@ internal sealed partial class MainForm : Form
             ShowSelection();
         if (key == PagePresets)
             RefreshPresets();
+        if (key == PageActivity)
+        {
+            PollCliActivity();
+            RefreshActivity();
+        }
     }
 
     private static void CreateHandles(Control control)
@@ -708,7 +706,7 @@ internal sealed partial class MainForm : Form
         }
         else if (e.Control && e.KeyCode == Keys.F)
         {
-            TextBox? box = page == PageOrder ? orderSearchBox : page == PageLibrary ? librarySearchBox : null;
+            TextBox? box = page == PageOrder ? orderSearchBox : page == PageLibrary ? librarySearchBox : page == PageActivity ? activitySearchBox : null;
             if (box != null)
             {
                 box.Focus();
@@ -750,7 +748,12 @@ internal sealed partial class MainForm : Form
             return;
         }
         if (context.Rebuilding)
+        {
             context.BuilderFields = [buildFolder ?? "", .. BuilderTexts.Select(t => t.Text)];
+            context.ActivityEntries = [.. activityEntries];
+            context.ActivityUnseenWarnings = unseenWarnings;
+            context.ActivityLoadedGameDir = activityLoadedGameDir;
+        }
         Rectangle bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         config.WindowBounds = [bounds.X, bounds.Y, bounds.Width, bounds.Height];
         config.WindowMaximized = WindowState == FormWindowState.Maximized;
@@ -812,20 +815,16 @@ internal sealed partial class MainForm : Form
     {
         if (level == LogLevel.Debug || IsDisposed || !IsHandleCreated)
             return;
-        LogEntry entry = LogEntry.From(level, message);
+        LogEntry entry = LogEntry.From(level, message, "GUI");
         try
         {
             BeginInvoke(() =>
             {
-                activityEmpty.Visible = false;
-                logView.Add(entry);
+                AppendActivityEntry(entry);
                 // warnings no longer flash past in the status line; the Activity entry counts them until it is opened
                 if (level != LogLevel.Info && page != PageActivity)
-                {
-                    unseenWarnings++;
-                    nav[PageActivity].Count = unseenWarnings.ToString();
-                    nav.Invalidate();
-                }
+                    IncrementUnseenWarnings();
+                RefreshActivity();
             });
         }
         catch (InvalidOperationException)

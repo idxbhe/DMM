@@ -32,6 +32,11 @@ internal sealed class DmmContext : ApplicationContext
     /// <summary>The Build Mod page's folder and fields, carried into the rebuilt window so typed details are not lost.</summary>
     public string[]? BuilderFields { get; set; }
 
+    /// <summary>Activity feed entries and unread warning count preserved when the window rebuilds for theme/font changes.</summary>
+    public List<LogEntry>? ActivityEntries { get; set; }
+    public int ActivityUnseenWarnings { get; set; }
+    public string? ActivityLoadedGameDir { get; set; }
+
     /// <summary>Closes the window (it saves its state and releases the game) and opens a new one in the current theme.</summary>
     public void Rebuild(Form form)
     {
