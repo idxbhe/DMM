@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.4, 24/12/2026
+- `DMM.exe <command>` now runs the CLI in the terminal instead of opening the GUI, so `dmm <command>` works in Git Bash (which resolves `dmm` to `DMM.exe`, not `DMM.com`). `DMM.exe` with no arguments still opens the GUI.
+
 ## 0.10.3, 18/12/2026
 - Redesign the Activity tab into a card-based timeline with category icons, CLI source chips, filters (All, Changes, Warnings, CLI), search, Copy, and Clear view.
 - Record load order toggles, reordering, and preset actions, load today's GUI and CLI logs automatically, and keep Activity entries across theme/font/layout switches.

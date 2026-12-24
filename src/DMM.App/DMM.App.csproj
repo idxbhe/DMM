@@ -16,6 +16,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\DMM.Core\DMM.Core.csproj" />
+    <!-- the CLI is compiled into DMM.exe too, so "DMM.exe <command>" runs in the terminal instead of opening a window -->
+    <Compile Include="..\DMM.Cli\**\*.cs" Exclude="..\DMM.Cli\Program.cs;..\DMM.Cli\bin\**;..\DMM.Cli\obj\**" LinkBase="Cli" />
     <EmbeddedResource Include="Assets\logo.png" LogicalName="logo.png" />
     <EmbeddedResource Include="Assets\icon.ico" LogicalName="icon.ico" />
     <EmbeddedResource Include="Assets\*.ttf" LogicalName="%(Filename)%(Extension)" />

@@ -8,6 +8,8 @@ When `DMM.com` is placed beside `DMM.exe` in a folder on your `PATH`:
 
 You can also invoke `dmm-cli.exe` directly from scripts or automation.
 
+`DMM.exe` runs the CLI too whenever it is given arguments, so `DMM.exe status --json` works in terminals that resolve `dmm` to `DMM.exe` (Git Bash, for example, only looks for `.exe` and ignores `DMM.com`). Run `DMM.exe` with no arguments to open the GUI.
+
 ---
 
 ## Global Options

@@ -17,7 +17,7 @@ When two mods change the same file, the lower one in the load order wins.
 
 ## Command line (CLI)
 
-`dmm-cli.exe` (also shipped as `DMM.com` beside `DMM.exe`, so `dmm` without arguments opens the GUI while `dmm <command>` runs in the terminal) covers DMM's workflows without WinForms:
+`dmm-cli.exe` (also shipped as `DMM.com` beside `DMM.exe`, so `dmm` without arguments opens the GUI while `dmm <command>` runs in the terminal; `DMM.exe` itself runs the CLI whenever it gets arguments, which keeps `dmm <command>` working in Git Bash where `dmm` resolves to `DMM.exe`) covers DMM's workflows without WinForms:
 
 - **Game**: `status`, `setup [--keep-copies | --no-copies]`, `takeover`, `restore [--finish | --cancel | --over-broken]`
 - **Mods**: `list [--enabled | --disabled] [--search <q>]`, `folder [--installed | --uninstalled] [--search <q>]`, `add <path...> [--above | --below] [--apply]`, `update [<mod...> | --all] [--from <path>...] [--check] [--above | --below] [--apply]`, `remove (<mod...> | --all) [--apply]`, `enable`/`disable (<mod...> | --all) [--apply]`, `order <mod> (--to <n> | --above <m> | --below <m>) [--apply]`, `conflicts [--all] [--mod <mod>]`, `apply [--force] [--reapply <mod>]`, `delete-file <file...>`
