@@ -239,12 +239,10 @@ internal sealed partial class MainForm
                 continue;
             string? badge = null, action = canAdd ? "Add" : null;
             Tone tone = Tone.Neutral;
-            bool outlinedBadge = false;
             if (isInstalled)
             {
                 bool same = mod!.Version == source.Metadata.Version;
                 (badge, tone) = same ? ("In load order", Tone.Good) : ($"Load order has {mod.Version}", Tone.Accent);
-                outlinedBadge = same;
                 action = same || !canAdd ? null : "Update";
             }
             rows.Add(new ModRow
@@ -255,7 +253,6 @@ internal sealed partial class MainForm
                 Subtitle = $"{source.Metadata.Version}  ·  {(config.ShowFileNames ? source.Metadata.Name : source.DisplayFile)}",
                 Badge = badge,
                 BadgeTone = tone,
-                BadgeOutlined = outlinedBadge,
                 Action = action,
                 AccentAction = action == "Add",
                 Tag = source,

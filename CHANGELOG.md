@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.6, 24/12/2026
+- Fix the "In load order" badge in the Mods Folder: the whole pill is green again with no border, and the card around it stays plain.
+
 ## 0.10.5, 24/12/2026
 - In the Mods Folder, an installed mod no longer gets a green card. Only the "In load order" badge is green, drawn as an outline around its text.
 
