@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.8, 24/12/2026
+- Remove the per-element font controls from Settings: the Font option is back to Default (Inter) and Readability (Atkinson Hyperlegible Next) for the whole window.
+
 ## 0.10.7, 24/12/2026
 - Revert the bundled monospace fonts (IBM Plex Mono, Intel One Mono, JetBrains Mono, Lilex) and the dropdown font pickers; per-element fonts are back to Inter and Atkinson Hyperlegible Next, loaded from memory.
 

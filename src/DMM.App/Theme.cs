@@ -221,59 +221,26 @@ internal static partial class Theme
     {
         bool readable = config.Font == "readable";
         Compact = config.Compact;
-        float compactScale = config.Compact ? 0.94f : 1f;
-        float ScaleFor(string choice) => (choice == "atkinson" ? 1.05f : 1f) * compactScale;
+        float k = (readable ? 1.05f : 1f) * (config.Compact ? 0.94f : 1f);
+        FontFamily ui = Family(readable ? "Atkinson Hyperlegible Next" : "Inter", SegoeText);
+        FontFamily display = readable ? ui : Family("Inter Display", SegoeDisplay);
+        FontFamily? semi = Embedded.TryGetValue(readable ? "Atkinson Hyperlegible Next SmBd" : "Inter SemiBold", out FontFamily? found) ? found : null;
+        Font SemiBold(float size) => semi != null ? new Font(semi, size) : new Font(ui, size, FontStyle.Bold);
 
-        string fallbackUi = readable ? "atkinson" : "inter";
-        string headingChoice = NormalizeHeadingFont(config.HeadingFont, readable);
-        string emphasisChoice = NormalizeUiFont(config.EmphasisFont, fallbackUi);
-        string bodyChoice = NormalizeUiFont(config.BodyFont, fallbackUi);
-        string descriptionChoice = NormalizeUiFont(config.DescriptionFont, fallbackUi);
-
-        FontFamily bodyFamily = UiFamily(bodyChoice);
-        FontFamily headingFamily = HeadingFamily(headingChoice);
-        FontFamily descriptionFamily = UiFamily(descriptionChoice);
-
-        float bodyScale = ScaleFor(bodyChoice);
-        float emphasisScale = ScaleFor(emphasisChoice);
-        float headingScale = ScaleFor(headingChoice);
-        float descriptionScale = ScaleFor(descriptionChoice);
-
-        Body = new Font(bodyFamily, 10.25f * bodyScale);
-        Small = new Font(bodyFamily, 9f * bodyScale);
-        Strong = MakeSemiBold(emphasisChoice, 10.25f * emphasisScale);
-        Label = MakeSemiBold(emphasisChoice, 8.5f * emphasisScale);
-        Heading = new Font(headingFamily, 15f * headingScale, FontStyle.Bold);
-        PageTitle = new Font(headingFamily, 18f * headingScale, FontStyle.Bold);
-        Description = new Font(descriptionFamily, 10.25f * descriptionScale);
+        Body = new Font(ui, 10.25f * k);
+        Small = new Font(ui, 9f * k);
+        Strong = SemiBold(10.25f * k);
+        Label = SemiBold(8.5f * k);
+        Heading = new Font(display, 15f * k, FontStyle.Bold);
+        PageTitle = new Font(display, 18f * k, FontStyle.Bold);
+        Description = new Font(ui, 10.25f * k);
     }
-
-    internal static string NormalizeUiFont(string? value, string fallback) => value switch
-    {
-        "inter" or "atkinson" => value,
-        _ => fallback,
-    };
-
-    internal static string NormalizeHeadingFont(string? value, bool readable) => value switch
-    {
-        "inter" or "inter-display" or "atkinson" => value,
-        _ => readable ? "atkinson" : "inter-display",
-    };
-
-    private static FontFamily UiFamily(string choice) =>
-        Family(choice == "atkinson" ? "Atkinson Hyperlegible Next" : "Inter", SegoeText);
-
-    private static FontFamily HeadingFamily(string choice) => choice switch
-    {
-        "atkinson" => Family("Atkinson Hyperlegible Next", SegoeText),
-        "inter" => Family("Inter", SegoeText),
-        _ => Family("Inter Display", SegoeDisplay),
-    };
 
     private static Font MakeSemiBold(string choice, float size)
     {
         string name = choice == "atkinson" ? "Atkinson Hyperlegible Next SmBd" : "Inter SemiBold";
-        return Embedded.TryGetValue(name, out FontFamily? semi) ? new Font(semi, size) : new Font(UiFamily(choice), size, FontStyle.Bold);
+        return Embedded.TryGetValue(name, out FontFamily? semi) ? new Font(semi, size)
+            : new Font(Family(choice == "atkinson" ? "Atkinson Hyperlegible Next" : "Inter", SegoeText), size, FontStyle.Bold);
     }
 
     [LibraryImport("gdi32.dll")]
