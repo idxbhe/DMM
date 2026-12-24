@@ -141,12 +141,15 @@ internal static partial class Theme
     }
 
     /// <summary>Draws a small rounded pill with text; returns its width.</summary>
-    public static int DrawPill(Graphics g, Control owner, string text, Tone tone, int right, int centerY)
+    public static int DrawPill(Graphics g, Control owner, string text, Tone tone, int right, int centerY, bool outlined = false)
     {
         Size size = TextRenderer.MeasureText(g, text, Small, Size.Empty, TextFormatFlags.NoPadding);
         int padX = Scale(owner, Compact ? 6 : 8), height = size.Height + Scale(owner, Compact ? 4 : 6);
         var r = new Rectangle(right - size.Width - padX * 2, centerY - height / 2, size.Width + padX * 2, height);
-        FillRounded(g, Tint(tone), r, height / 2f);
+        if (outlined)
+            DrawRounded(g, Fore(tone), RectangleF.Inflate(r, -0.5f, -0.5f), height / 2f);
+        else
+            FillRounded(g, Tint(tone), r, height / 2f);
         TextRenderer.DrawText(g, text, Small, r, Fore(tone), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         return r.Width;
     }

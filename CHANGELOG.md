@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.5, 24/12/2026
+- In the Mods Folder, an installed mod no longer gets a green card. Only the "In load order" badge is green, drawn as an outline around its text.
+
 ## 0.10.4, 24/12/2026
 - `DMM.exe <command>` now runs the CLI in the terminal instead of opening the GUI, so `dmm <command>` works in Git Bash (which resolves `dmm` to `DMM.exe`, not `DMM.com`). `DMM.exe` with no arguments still opens the GUI.
 

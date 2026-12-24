@@ -15,7 +15,8 @@ internal sealed class ModRow
     public Tone BadgeTone { get; init; }
     public string? Action { get; init; }
     public bool AccentAction { get; init; }
-    public Tone? CardTone { get; init; }
+    /// <summary>Draws the badge as a coloured frame around the text instead of a filled pill.</summary>
+    public bool BadgeOutlined { get; init; }
     public bool Dimmed { get; init; }
     public object? Tag { get; init; }
     public string? Tip { get; init; }
@@ -172,7 +173,7 @@ internal sealed class ModList : Control
 
     private static bool Same(ModRow a, ModRow b) =>
         a.Key == b.Key && a.Title == b.Title && a.Subtitle == b.Subtitle && a.Enabled == b.Enabled && a.Position == b.Position && a.Badge == b.Badge
-        && a.BadgeTone == b.BadgeTone && a.Action == b.Action && a.AccentAction == b.AccentAction && a.CardTone == b.CardTone && a.Dimmed == b.Dimmed && a.Tip == b.Tip && Equals(a.Tag, b.Tag);
+        && a.BadgeTone == b.BadgeTone && a.BadgeOutlined == b.BadgeOutlined && a.Action == b.Action && a.AccentAction == b.AccentAction && a.Dimmed == b.Dimmed && a.Tip == b.Tip && Equals(a.Tag, b.Tag);
 
     public void SelectKey(string key)
     {
@@ -319,19 +320,7 @@ internal sealed class ModList : Control
         if (card.Width <= 0 || card.Height <= 0)
             return;
         float radius = Theme.Scale(this, Theme.Compact ? 4 : 6);
-        if (row.CardTone is Tone cardTone)
-        {
-            Color fill = selected ? Theme.Mix(Theme.Tint(cardTone), Theme.Selected, 0.35f)
-                : index == hover ? Theme.Mix(Theme.Tint(cardTone), Theme.Hover, 0.35f)
-                : Theme.Tint(cardTone);
-            Theme.FillRounded(g, fill, card, radius);
-            if (!linked.Contains(row.Key))
-            {
-                Color frame = Theme.Mix(Theme.Fore(cardTone), Theme.Border, selected ? 0.25f : 0.55f);
-                Theme.DrawRounded(g, frame, RectangleF.Inflate(card, -0.5f, -0.5f), radius);
-            }
-        }
-        else if (selected)
+        if (selected)
             Theme.FillRounded(g, Theme.Selected, card, radius);
         else if (index == hover)
             Theme.FillRounded(g, Theme.Hover, card, radius);
@@ -389,7 +378,7 @@ internal sealed class ModList : Control
             right = action.X - Theme.Scale(this, Theme.Compact ? 6 : 10);
         }
         if (row.Badge != null)
-            right -= Theme.DrawPill(g, this, row.Badge, row.BadgeTone, right, card.Y + card.Height / 2) + Theme.Scale(this, Theme.Compact ? 6 : 10);
+            right -= Theme.DrawPill(g, this, row.Badge, row.BadgeTone, right, card.Y + card.Height / 2, row.BadgeOutlined) + Theme.Scale(this, Theme.Compact ? 6 : 10);
 
         // switched-off names stay readable; the grey switch already says they are off
         Color titleColor = row.Dimmed ? Theme.Mix(Theme.Text, Theme.Muted, 0.35f) : Theme.Text;
