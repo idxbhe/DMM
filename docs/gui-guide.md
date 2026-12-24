@@ -108,7 +108,7 @@ Presets store your load order and each mod's enabled/disabled state as `.nbprese
 - **Appearance**:
   - **Theme**: Light or Dark.
   - **Font preset**: Applies *Inter* (Default) or *Atkinson Hyperlegible Next* (Readability) across all elements, with a **Reset** button whenever custom per-element fonts are active.
-  - **Per-element fonts**: Choose a built-in font independently for **Headings**, **Mod names & labels**, **Body & captions**, and **Description** (*Inter*, *Inter Display* for headings, *Atkinson Hyperlegible*, *IBM Plex Mono*, *Intel One Mono*, *JetBrains Mono*, or *Lilex*) without changing sizes.
+  - **Per-element fonts**: Choose the built-in font independently for **Headings** (*Inter Display*, *Inter*, *Atkinson*), **Mod names & labels**, **Body & captions**, and **Description** (*Inter* or *Atkinson*) without changing sizes.
   - **Layout**: Comfortable or Compact (tighter spacing and single-line rows).
   - **Fade out status messages**: Toggle whether bottom status messages fade after 10 seconds.
 - **About**: Shows DMM version, **Copy diagnostics**, and **Open log file**.

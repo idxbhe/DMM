@@ -136,12 +136,3 @@ The readability font (Settings > Font) is Atkinson Hyperlegible Next 2.001 by th
 Braille Institute of America, Inc. provides Atkinson Hyperlegible for use, without derivatives or alteration, to the public
 free of charge for all non-commercial and commercial work. No attribution required.
 ```
-
-## Additional Embedded Monospace Fonts (SIL Open Font License 1.1)
-
-Regular, Italic, SemiBold and Bold static TTF weights of the following fonts are in `src/DMM.App/Assets` and embedded unmodified under the SIL Open Font License, Version 1.1 (full license text above):
-
-- **IBM Plex Mono** — Copyright © 2017 IBM Corp. with Reserved Font Name "Plex".
-- **Intel One Mono** — Copyright 2023-2024 The Intel One Mono Project Authors (https://github.com/googlefonts/intel-one-mono), with Reserved Font Name "Intel".
-- **JetBrains Mono** — Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono).
-- **Lilex** — Licensed under the SIL Open Font License, Version 1.1 (https://github.com/mishamyrt/Lilex).

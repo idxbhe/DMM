@@ -55,9 +55,8 @@ internal static partial class Theme
         _ => Hover,
     };
 
-    private static readonly PrivateFontCollection Embedded = new();
-    private static readonly HashSet<string> LoadedResources = new(StringComparer.Ordinal);
-    private static readonly string FontCacheDir = Path.Combine(Path.GetDirectoryName(AppConfig.Path)!, "fonts");
+    private static readonly List<PrivateFontCollection> EmbeddedCollections = [];
+    private static readonly Dictionary<string, FontFamily> Embedded = LoadEmbedded();
     private static readonly string SegoeText = Installed("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
     private static readonly string SegoeDisplay = Installed("Segoe UI Variable Display") ? "Segoe UI Variable Display" : "Segoe UI";
     private static readonly string IconFamily = Installed("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
@@ -170,78 +169,46 @@ internal static partial class Theme
 
     private static Color Rgb(int r, int g, int b) => Color.FromArgb(r, g, b);
 
-    private sealed record FontSpec(string Id, string Label, string Family, string? SemiBoldFamily, float Scale, bool HeadingOnly, string[] Resources);
-
-    private static readonly FontSpec[] FontSpecs =
-    [
-        new("inter-display", "Inter Display", "Inter Display", null, 1f, HeadingOnly: true,
-            ["InterDisplay-Bold.ttf"]),
-        new("inter", "Inter", "Inter", "Inter SemiBold", 1f, HeadingOnly: false,
-            ["Inter-Regular.ttf", "Inter-Italic.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf"]),
-        new("atkinson", "Atkinson Hyperlegible", "Atkinson Hyperlegible Next", "Atkinson Hyperlegible Next SmBd", 1.05f, HeadingOnly: false,
-            ["AtkinsonHyperlegibleNext-Regular.ttf", "AtkinsonHyperlegibleNext-RegularItalic.ttf", "AtkinsonHyperlegibleNext-SemiBold.ttf", "AtkinsonHyperlegibleNext-Bold.ttf"]),
-        new("ibm-plex-mono", "IBM Plex Mono", "IBM Plex Mono", "IBM Plex Mono SemiBold", 0.94f, HeadingOnly: false,
-            ["IBMPlexMono-Regular.ttf", "IBMPlexMono-Italic.ttf", "IBMPlexMono-SemiBold.ttf", "IBMPlexMono-Bold.ttf"]),
-        new("intel-one-mono", "Intel One Mono", "Intel One Mono", "Intel One Mono SemiBold", 0.94f, HeadingOnly: false,
-            ["IntelOneMono-Regular.ttf", "IntelOneMono-Italic.ttf", "IntelOneMono-SemiBold.ttf", "IntelOneMono-Bold.ttf"]),
-        new("jetbrains-mono", "JetBrains Mono", "JetBrains Mono", "JetBrains Mono SemiBold", 0.94f, HeadingOnly: false,
-            ["JetBrainsMono-Regular.ttf", "JetBrainsMono-Italic.ttf", "JetBrainsMono-SemiBold.ttf", "JetBrainsMono-Bold.ttf"]),
-        new("lilex", "Lilex", "Lilex", "Lilex SemiBold", 0.94f, HeadingOnly: false,
-            ["Lilex-Regular.ttf", "Lilex-Italic.ttf", "Lilex-SemiBold.ttf", "Lilex-Bold.ttf"]),
-    ];
-
-    private static readonly Dictionary<string, FontSpec> SpecsById = FontSpecs.ToDictionary(s => s.Id, StringComparer.Ordinal);
-
-    internal static (string Id, string Label)[] HeadingFontOptions => FontSpecs.Select(s => (s.Id, s.Label)).ToArray();
-    internal static (string Id, string Label)[] UiFontOptions => FontSpecs.Where(s => !s.HeadingOnly).Select(s => (s.Id, s.Label)).ToArray();
-
-    // Extract each font's embedded TTFs on demand to a small cache and register via AddFontFile + AddFontResourceExW (FR_PRIVATE):
-    // GDI+ AddMemoryFont corrupts/collides font handles when multiple families are loaded in the same process,
-    // whereas AddFontFile keeps every family distinct for GDI+, TextRenderer, and RichEdit.
-    private static void EnsureLoaded(FontSpec spec)
+    // GDI+ draws from PrivateFontCollection (one per family: Windows GDI+ drops extra families added to the same collection via AddMemoryFont);
+    // AddFontMemResourceEx lets TextRenderer and RichEdit find the same faces by name.
+    private static Dictionary<string, FontFamily> LoadEmbedded()
     {
-        foreach (string name in spec.Resources)
+        var byFamily = new Dictionary<string, PrivateFontCollection>(StringComparer.Ordinal);
+        foreach (string name in typeof(Theme).Assembly.GetManifestResourceNames().Where(n => n.EndsWith(".ttf", StringComparison.Ordinal)))
         {
-            if (!LoadedResources.Add(name))
-                continue;
             using Stream? stream = typeof(Theme).Assembly.GetManifestResourceStream(name);
             if (stream == null)
                 continue;
-            try
+            byte[] data = new byte[stream.Length];
+            stream.ReadExactly(data);
+            IntPtr memory = Marshal.AllocCoTaskMem(data.Length); // never freed: the collection reads from it for the life of the app
+            Marshal.Copy(data, 0, memory, data.Length);
+            _ = AddFontMemResourceEx(memory, (uint)data.Length, IntPtr.Zero, out _);
+
+            var probe = new PrivateFontCollection();
+            probe.AddMemoryFont(memory, data.Length);
+            string? familyName = probe.Families.FirstOrDefault()?.Name;
+            if (familyName == null)
             {
-                string cached = Path.Combine(FontCacheDir, name);
-                if (!File.Exists(cached) || new FileInfo(cached).Length != stream.Length)
-                {
-                    Directory.CreateDirectory(FontCacheDir);
-                    string temp = $"{cached}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-                    try
-                    {
-                        using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-                            stream.CopyTo(output);
-                        File.Move(temp, cached, overwrite: true);
-                    }
-                    catch
-                    {
-                        try { File.Delete(temp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                        if (!File.Exists(cached))
-                            throw;
-                    }
-                }
-                Embedded.AddFontFile(cached);
-                _ = AddFontResourceEx(cached, FrPrivate, IntPtr.Zero);
+                probe.Dispose();
+                continue;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            if (byFamily.TryGetValue(familyName, out PrivateFontCollection? existing))
             {
-                // fall back to system font if cache folder is inaccessible
+                probe.Dispose();
+                existing.AddMemoryFont(memory, data.Length);
+            }
+            else
+            {
+                byFamily[familyName] = probe;
+                EmbeddedCollections.Add(probe);
             }
         }
+        return byFamily.ToDictionary(kv => kv.Key, kv => kv.Value.Families[0], StringComparer.Ordinal);
     }
 
-    private static FontFamily Family(FontSpec spec, string fallback)
-    {
-        EnsureLoaded(spec);
-        return Embedded.Families.FirstOrDefault(f => f.Name == spec.Family) ?? new FontFamily(fallback);
-    }
+    private static FontFamily Family(string embedded, string fallback) =>
+        Embedded.TryGetValue(embedded, out FontFamily? found) ? found : new FontFamily(fallback);
 
     /// <summary>
     /// Inter by default; Atkinson Hyperlegible Next 5% larger to sit level with Inter (matching x-height
@@ -255,48 +222,62 @@ internal static partial class Theme
         bool readable = config.Font == "readable";
         Compact = config.Compact;
         float compactScale = config.Compact ? 0.94f : 1f;
+        float ScaleFor(string choice) => (choice == "atkinson" ? 1.05f : 1f) * compactScale;
 
         string fallbackUi = readable ? "atkinson" : "inter";
-        FontSpec headingSpec = SpecsById[NormalizeHeadingFont(config.HeadingFont, readable)];
-        FontSpec emphasisSpec = SpecsById[NormalizeUiFont(config.EmphasisFont, fallbackUi)];
-        FontSpec bodySpec = SpecsById[NormalizeUiFont(config.BodyFont, fallbackUi)];
-        FontSpec descriptionSpec = SpecsById[NormalizeUiFont(config.DescriptionFont, fallbackUi)];
+        string headingChoice = NormalizeHeadingFont(config.HeadingFont, readable);
+        string emphasisChoice = NormalizeUiFont(config.EmphasisFont, fallbackUi);
+        string bodyChoice = NormalizeUiFont(config.BodyFont, fallbackUi);
+        string descriptionChoice = NormalizeUiFont(config.DescriptionFont, fallbackUi);
 
-        FontFamily bodyFamily = Family(bodySpec, SegoeText);
-        FontFamily headingFamily = Family(headingSpec, headingSpec.HeadingOnly ? SegoeDisplay : SegoeText);
-        FontFamily descriptionFamily = Family(descriptionSpec, SegoeText);
+        FontFamily bodyFamily = UiFamily(bodyChoice);
+        FontFamily headingFamily = HeadingFamily(headingChoice);
+        FontFamily descriptionFamily = UiFamily(descriptionChoice);
 
-        float bodyScale = bodySpec.Scale * compactScale;
-        float emphasisScale = emphasisSpec.Scale * compactScale;
-        float headingScale = headingSpec.Scale * compactScale;
-        float descriptionScale = descriptionSpec.Scale * compactScale;
+        float bodyScale = ScaleFor(bodyChoice);
+        float emphasisScale = ScaleFor(emphasisChoice);
+        float headingScale = ScaleFor(headingChoice);
+        float descriptionScale = ScaleFor(descriptionChoice);
 
         Body = new Font(bodyFamily, 10.25f * bodyScale);
         Small = new Font(bodyFamily, 9f * bodyScale);
-        Strong = MakeSemiBold(emphasisSpec, 10.25f * emphasisScale);
-        Label = MakeSemiBold(emphasisSpec, 8.5f * emphasisScale);
+        Strong = MakeSemiBold(emphasisChoice, 10.25f * emphasisScale);
+        Label = MakeSemiBold(emphasisChoice, 8.5f * emphasisScale);
         Heading = new Font(headingFamily, 15f * headingScale, FontStyle.Bold);
         PageTitle = new Font(headingFamily, 18f * headingScale, FontStyle.Bold);
         Description = new Font(descriptionFamily, 10.25f * descriptionScale);
     }
 
-    internal static string NormalizeUiFont(string? value, string fallback) =>
-        value != null && SpecsById.TryGetValue(value, out FontSpec? spec) && !spec.HeadingOnly ? spec.Id : fallback;
-
-    internal static string NormalizeHeadingFont(string? value, bool readable) =>
-        value != null && SpecsById.ContainsKey(value) ? value : (readable ? "atkinson" : "inter-display");
-
-    private static Font MakeSemiBold(FontSpec spec, float size)
+    internal static string NormalizeUiFont(string? value, string fallback) => value switch
     {
-        EnsureLoaded(spec);
-        FontFamily? semi = spec.SemiBoldFamily != null ? Embedded.Families.FirstOrDefault(f => f.Name == spec.SemiBoldFamily) : null;
-        return semi != null ? new Font(semi, size) : new Font(Family(spec, SegoeText), size, FontStyle.Bold);
+        "inter" or "atkinson" => value,
+        _ => fallback,
+    };
+
+    internal static string NormalizeHeadingFont(string? value, bool readable) => value switch
+    {
+        "inter" or "inter-display" or "atkinson" => value,
+        _ => readable ? "atkinson" : "inter-display",
+    };
+
+    private static FontFamily UiFamily(string choice) =>
+        Family(choice == "atkinson" ? "Atkinson Hyperlegible Next" : "Inter", SegoeText);
+
+    private static FontFamily HeadingFamily(string choice) => choice switch
+    {
+        "atkinson" => Family("Atkinson Hyperlegible Next", SegoeText),
+        "inter" => Family("Inter", SegoeText),
+        _ => Family("Inter Display", SegoeDisplay),
+    };
+
+    private static Font MakeSemiBold(string choice, float size)
+    {
+        string name = choice == "atkinson" ? "Atkinson Hyperlegible Next SmBd" : "Inter SemiBold";
+        return Embedded.TryGetValue(name, out FontFamily? semi) ? new Font(semi, size) : new Font(UiFamily(choice), size, FontStyle.Bold);
     }
 
-    private const uint FrPrivate = 0x10;
-
-    [LibraryImport("gdi32.dll", EntryPoint = "AddFontResourceExW", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial int AddFontResourceEx(string fileName, uint flags, IntPtr reserved);
+    [LibraryImport("gdi32.dll")]
+    private static partial IntPtr AddFontMemResourceEx(IntPtr font, uint length, IntPtr reserved, out uint count);
 
     private static bool Installed(string family)
     {

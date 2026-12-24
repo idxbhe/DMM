@@ -46,10 +46,10 @@ internal sealed partial class MainForm
     private readonly Segmented themeChoice = new("Light", "Dark");
     private readonly Segmented fontChoice = new("Default", "Readability");
     private readonly UiButton resetFontsButton = new("Reset", ButtonKind.Subtle, tip: "Reset all element fonts to the selected preset");
-    private readonly FontPicker headingFontChoice = new(Theme.HeadingFontOptions);
-    private readonly FontPicker emphasisFontChoice = new(Theme.UiFontOptions);
-    private readonly FontPicker bodyFontChoice = new(Theme.UiFontOptions);
-    private readonly FontPicker descriptionFontChoice = new(Theme.UiFontOptions);
+    private readonly Segmented headingFontChoice = new("Inter Display", "Inter", "Atkinson");
+    private readonly Segmented emphasisFontChoice = new("Inter", "Atkinson");
+    private readonly Segmented bodyFontChoice = new("Inter", "Atkinson");
+    private readonly Segmented descriptionFontChoice = new("Inter", "Atkinson");
     private readonly Segmented densityChoice = new("Comfortable", "Compact");
 
     private void BuildSettings()
@@ -107,20 +107,20 @@ internal sealed partial class MainForm
 
         bool readable = config.Font == "readable";
         string fallbackUi = readable ? "atkinson" : "inter";
-        headingFontChoice.SelectedId = Theme.NormalizeHeadingFont(config.HeadingFont, readable);
-        headingFontChoice.SelectedChanged += id => SetElementFont(v => config.HeadingFont = v, id, headingFontChoice, Theme.NormalizeHeadingFont(config.HeadingFont, readable));
+        headingFontChoice.SelectedIndex = Array.IndexOf(HeadingFonts, Theme.NormalizeHeadingFont(config.HeadingFont, readable));
+        headingFontChoice.SelectedChanged += index => SetElementFont(v => config.HeadingFont = v, HeadingFonts[index], headingFontChoice, Theme.NormalizeHeadingFont(config.HeadingFont, readable), HeadingFonts);
         headingFontRow.SetActions(headingFontChoice);
 
-        emphasisFontChoice.SelectedId = Theme.NormalizeUiFont(config.EmphasisFont, fallbackUi);
-        emphasisFontChoice.SelectedChanged += id => SetElementFont(v => config.EmphasisFont = v, id, emphasisFontChoice, Theme.NormalizeUiFont(config.EmphasisFont, fallbackUi));
+        emphasisFontChoice.SelectedIndex = Array.IndexOf(UiFonts, Theme.NormalizeUiFont(config.EmphasisFont, fallbackUi));
+        emphasisFontChoice.SelectedChanged += index => SetElementFont(v => config.EmphasisFont = v, UiFonts[index], emphasisFontChoice, Theme.NormalizeUiFont(config.EmphasisFont, fallbackUi), UiFonts);
         emphasisFontRow.SetActions(emphasisFontChoice);
 
-        bodyFontChoice.SelectedId = Theme.NormalizeUiFont(config.BodyFont, fallbackUi);
-        bodyFontChoice.SelectedChanged += id => SetElementFont(v => config.BodyFont = v, id, bodyFontChoice, Theme.NormalizeUiFont(config.BodyFont, fallbackUi));
+        bodyFontChoice.SelectedIndex = Array.IndexOf(UiFonts, Theme.NormalizeUiFont(config.BodyFont, fallbackUi));
+        bodyFontChoice.SelectedChanged += index => SetElementFont(v => config.BodyFont = v, UiFonts[index], bodyFontChoice, Theme.NormalizeUiFont(config.BodyFont, fallbackUi), UiFonts);
         bodyFontRow.SetActions(bodyFontChoice);
 
-        descriptionFontChoice.SelectedId = Theme.NormalizeUiFont(config.DescriptionFont, fallbackUi);
-        descriptionFontChoice.SelectedChanged += id => SetElementFont(v => config.DescriptionFont = v, id, descriptionFontChoice, Theme.NormalizeUiFont(config.DescriptionFont, fallbackUi));
+        descriptionFontChoice.SelectedIndex = Array.IndexOf(UiFonts, Theme.NormalizeUiFont(config.DescriptionFont, fallbackUi));
+        descriptionFontChoice.SelectedChanged += index => SetElementFont(v => config.DescriptionFont = v, UiFonts[index], descriptionFontChoice, Theme.NormalizeUiFont(config.DescriptionFont, fallbackUi), UiFonts);
         descriptionFontRow.SetActions(descriptionFontChoice);
 
         densityChoice.SelectedIndex = config.Compact ? 1 : 0;
@@ -200,6 +200,8 @@ internal sealed partial class MainForm
     }
 
     private static readonly string[] Themes = ["light", "dark"];
+    private static readonly string[] HeadingFonts = ["inter-display", "inter", "atkinson"];
+    private static readonly string[] UiFonts = ["inter", "atkinson"];
 
     private void SetTheme(string theme)
     {
@@ -238,11 +240,11 @@ internal sealed partial class MainForm
         BeginInvoke(() => context.Rebuild(this));
     }
 
-    private void SetElementFont(Action<string?> set, string value, FontPicker control, string currentNormalized)
+    private void SetElementFont(Action<string?> set, string value, Segmented control, string currentNormalized, string[] options)
     {
         if (currentNormalized == value || busy || building)
         {
-            control.SelectedId = currentNormalized;
+            control.SelectedIndex = Math.Max(0, Array.IndexOf(options, currentNormalized));
             return;
         }
         set(value);
